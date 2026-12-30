@@ -1,0 +1,3 @@
+# SHA-256 pins of the official CyberGhost Linux CLI, checked by scripts/fetch-cli.sh.
+# <version> <SHA-256 of cyberghostvpn-linux-x86_64-<version>.zip> <SHA-256 of cyberghost/cyberghostvpn>
+1.6.0 5e7f69f9714c748a094339fc2f1e75ebcf6ed13a2ad857d29dbc50577a24b30a c67172d6e97f3a89075e2e35478a68e31d66cdace224e36870e5378cf802cca5

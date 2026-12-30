@@ -13,52 +13,116 @@
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SELF="$DIR/$(basename "${BASH_SOURCE[0]}")"
 APP=cyberghost-vpn-gui
 OPT=/opt/$APP
+ICONS=/usr/share/icons/hicolor
+tmp=""
 
 say() { printf '\033[1;33m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+usage() { sed -n '3,12p' "$SELF" | sed 's/^# \{0,1\}//'; }
+
+mode=install
+case "${1:-}" in
+	"") ;;
+	--uninstall|-u) mode=uninstall ;;
+	--appimage) mode=appimage ;;
+	-h|--help) usage; exit 0 ;;
+	*) usage >&2; die "unknown option: $1" ;;
+esac
 
 if [ "$(id -u)" -ne 0 ]; then
 	if command -v sudo >/dev/null 2>&1; then
-		exec sudo -E bash "$0" "$@"
+		exec sudo bash "$SELF" "$@"
 	elif command -v pkexec >/dev/null 2>&1; then
-		exec pkexec bash "$0" "$@"
+		exec pkexec bash "$SELF" "$@"
 	fi
 	die "please run this installer as root"
 fi
 
 [ "$(uname -m)" = "x86_64" ] || die "only x86_64 is supported (the CyberGhost CLI is x86_64 only)"
 
-family=""
-if [ -r /etc/os-release ]; then
-	# shellcheck disable=SC1091
-	. /etc/os-release
-	case " ${ID:-} ${ID_LIKE:-} " in
-		*" debian "*|*" ubuntu "*) family=debian ;;
-		*" fedora "*|*" rhel "*|*" centos "*) family=rhel ;;
-		*" arch "*) family=arch ;;
-		*" suse "*|*" opensuse "*) family=suse ;;
-	esac
-fi
+trap '[ -z "$tmp" ] || rm -rf "$tmp"' EXIT
 
-pkg() { ls "$DIR"/$1 2>/dev/null | head -n1; }
+os_id="" os_like="" os_name=""
+if [ -r /etc/os-release ]; then
+	# read in subshells: os-release must not set variables in this shell
+	# shellcheck disable=SC1091
+	os_id=$(. /etc/os-release >/dev/null 2>&1; printf '%s' "${ID:-}")
+	# shellcheck disable=SC1091
+	os_like=$(. /etc/os-release >/dev/null 2>&1; printf '%s' "${ID_LIKE:-}")
+	# shellcheck disable=SC1091
+	os_name=$(. /etc/os-release >/dev/null 2>&1; printf '%s' "${PRETTY_NAME:-}")
+fi
+family=""
+case " $os_id $os_like " in
+	*" debian "*|*" ubuntu "*) family=debian ;;
+	*" fedora "*|*" rhel "*|*" centos "*) family=rhel ;;
+	*" arch "*) family=arch ;;
+	*" suse "*|*" opensuse "*) family=suse ;;
+esac
+
+# pkg PATTERN: the newest file next to the installer that matches PATTERN.
+pkg() { find "$DIR" -maxdepth 1 -type f -name "$1" | sort -V | tail -n1; }
+
+# package_installed: true when the distribution package of the app is installed.
+package_installed() {
+	case "$family" in
+		debian)
+			# shellcheck disable=SC2016 # dpkg-query format, not a shell variable
+			case "$(dpkg-query -W -f='${Status}' $APP 2>/dev/null)" in
+				*" installed") return 0 ;;
+			esac
+			return 1 ;;
+		rhel|suse) rpm -q $APP >/dev/null 2>&1 ;;
+		arch) pacman -Q $APP >/dev/null 2>&1 ;;
+		*) return 1 ;;
+	esac
+}
+
+# setup_log: shows the progress of system-setup.sh (its @@ protocol lines).
+setup_log() {
+	local line
+	while IFS= read -r line; do
+		case "$line" in
+			"@@STEP "*) printf '  -> %s\n' "${line#@@STEP }" ;;
+			"@@RESULT fail"*) printf '\033[1;31merror:\033[0m %s\n' "${line#@@RESULT fail }" >&2 ;;
+			@@*) ;;
+			*) printf '%s\n' "$line" ;;
+		esac
+	done
+}
+
+# run_setup SCRIPT COMMAND [ARGS]: runs system-setup.sh, fails when it fails.
+run_setup() { bash "$@" | setup_log; }
+
+refresh_caches() {
+	if command -v update-desktop-database >/dev/null 2>&1; then
+		update-desktop-database -q /usr/share/applications || true
+	fi
+	if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+		gtk-update-icon-cache -q -t -f "$ICONS" || true
+	fi
+}
 
 install_appimage() {
-	local image
+	local image root icon size payload
 	image=$(pkg 'CyberGhost_VPN-*.AppImage')
 	[ -n "$image" ] || die "AppImage not found next to the installer"
 	say "Installing the AppImage to $OPT"
 	mkdir -p "$OPT"
 	install -m 0755 "$image" "$OPT/CyberGhost_VPN.AppImage"
 
-	local tmp
 	tmp=$(mktemp -d)
 	(cd "$tmp" && "$OPT/CyberGhost_VPN.AppImage" --appimage-extract >/dev/null 2>&1) || die "cannot extract the AppImage"
-	local root="$tmp/squashfs-root"
+	root="$tmp/squashfs-root"
 
-	install -Dm0644 "$root/usr/share/icons/hicolor/128x128/apps/$APP.png" "/usr/share/icons/hicolor/128x128/apps/$APP.png" 2>/dev/null || true
-	install -Dm0644 "$root/usr/share/icons/hicolor/256x256@2/apps/$APP.png" "/usr/share/icons/hicolor/256x256@2/apps/$APP.png" 2>/dev/null || true
+	for icon in "$root$ICONS"/*/apps/"$APP.png" "$root$ICONS/scalable/apps/$APP.svg"; do
+		[ -f "$icon" ] || continue
+		size=$(basename "$(dirname "$(dirname "$icon")")")
+		install -Dm0644 "$icon" "$ICONS/$size/apps/$(basename "$icon")"
+	done
 	cat > /usr/share/applications/$APP.desktop <<EOF
 [Desktop Entry]
 Type=Application
@@ -75,40 +139,42 @@ EOF
 	ln -sf "$OPT/CyberGhost_VPN.AppImage" /usr/local/bin/$APP
 
 	say "Installing system components (CyberGhost CLI, helper, dependencies)"
-	local payload="$tmp/payload"
+	payload="$tmp/payload"
 	mkdir -p "$payload"
-	tar -xf "$root/usr/share/$APP/payload.tar" -C "$payload" || die "cannot unpack the system components"
-	bash "$payload/system/system-setup.sh" install-all "$payload" | grep -v '^@@' || true
+	tar --no-same-owner -xf "$root/usr/share/$APP/payload.tar" -C "$payload" || die "cannot unpack the system components"
+	run_setup "$payload/system/system-setup.sh" install-all "$payload" ||
+		die "the system components could not be installed (see the messages above)"
 	rm -rf "$tmp"
-	command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
-	command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+	tmp=""
+	refresh_caches
 }
 
 uninstall() {
 	say "Removing CyberGhost VPN"
-	case "$family" in
-		debian) dpkg -s $APP >/dev/null 2>&1 && apt-get remove -y $APP || true ;;
-		rhel) rpm -q $APP >/dev/null 2>&1 && dnf remove -y $APP || true ;;
-		suse) rpm -q $APP >/dev/null 2>&1 && zypper --non-interactive remove $APP || true ;;
-		arch) pacman -Q $APP >/dev/null 2>&1 && pacman -R --noconfirm $APP || true ;;
-	esac
+	if package_installed; then
+		case "$family" in
+			debian) apt-get remove -y $APP ;;
+			rhel) dnf remove -y $APP ;;
+			suse) zypper --non-interactive remove $APP ;;
+			arch) pacman -R --noconfirm $APP ;;
+		esac || die "the $APP package could not be removed"
+	fi
 	if [ -d "$OPT" ]; then
-		if [ -x /usr/libexec/$APP/system-setup.sh ]; then
-			bash /usr/libexec/$APP/system-setup.sh uninstall-all | grep -v '^@@' || true
+		if [ -f /usr/libexec/$APP/system-setup.sh ]; then
+			run_setup /usr/libexec/$APP/system-setup.sh uninstall-all ||
+				die "the system components could not be removed (see the messages above)"
 		fi
-		rm -rf "$OPT" /usr/local/bin/$APP /usr/share/applications/$APP.desktop
+		rm -rf "$OPT"
+		[ -L /usr/local/bin/$APP ] && rm -f /usr/local/bin/$APP
+		# the desktop entry and icons of the AppImage installation, unless a
+		# package (installed again since) owns them now
+		if ! package_installed; then
+			rm -f /usr/share/applications/$APP.desktop "$ICONS"/*/apps/$APP.png "$ICONS"/scalable/apps/$APP.svg
+			refresh_caches
+		fi
 	fi
 	say "Done. Your CyberGhost login (~/.cyberghost) was kept."
 }
-
-mode=install
-case "${1:-}" in
-	--uninstall|-u) mode=uninstall ;;
-	--appimage) mode=appimage ;;
-	-h|--help)
-		sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
-		exit 0 ;;
-esac
 
 if [ "$mode" = uninstall ]; then
 	uninstall
@@ -128,7 +194,7 @@ else
 			;;
 		rhel)
 			f=$(pkg "${APP}-*.x86_64.rpm"); [ -n "$f" ] || die "rpm package missing"
-			if [ "${ID:-}" != "fedora" ]; then
+			if [ "$os_id" != "fedora" ] && ! rpm -q epel-release >/dev/null 2>&1; then
 				say "Enabling EPEL (openvpn, wireguard-tools)"
 				dnf install -y epel-release >/dev/null 2>&1 || true
 			fi
@@ -142,11 +208,20 @@ else
 			;;
 		arch)
 			f=$(pkg "${APP}-*-x86_64.pkg.tar.zst"); [ -n "$f" ] || die "pacman package missing"
+			# Files of an earlier AppImage setup belong to no package: pacman
+			# refuses to replace them unless told to.
+			overwrite=()
+			for p in /usr/libexec/"$APP"/* /usr/share/polkit-1/actions/org.cgvpn.gui.policy \
+				"/usr/share/applications/$APP.desktop" "$ICONS"/*/apps/"$APP".*; do
+				if [ -e "$p" ] && ! pacman -Qqo "$p" >/dev/null 2>&1; then
+					overwrite+=(--overwrite "$p")
+				fi
+			done
 			say "Installing $(basename "$f") with pacman"
-			pacman -U --needed --noconfirm "$f"
+			pacman -U --needed --noconfirm ${overwrite[@]+"${overwrite[@]}"} "$f"
 			;;
 		*)
-			say "No native package for ${PRETTY_NAME:-this distribution}: using the AppImage"
+			say "No native package for ${os_name:-this distribution}: using the AppImage"
 			install_appimage
 			;;
 	esac

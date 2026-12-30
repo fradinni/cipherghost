@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds every release artifact into release/:
-#   AppImage, .deb, .rpm, Arch .pkg.tar.zst and a self-extracting installer.
+#   AppImage, .deb, .rpm, Arch .pkg.tar.zst and a self-extracting installer,
+#   plus SHA256SUMS and BUILDINFO (versions and checksums of what went in).
 #
 # Usage:
 #   scripts/build.sh                 build inside a podman/docker Ubuntu 22.04 container (recommended)
@@ -22,11 +23,47 @@ done
 BUNDLES=${BUNDLES:-deb,rpm,appimage,pacman}
 VERSION=$(node -p "require('./package.json').version")
 OUT=$ROOT/release
+# Timestamps of the payload and installer archives: the last commit.
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}
+export SOURCE_DATE_EPOCH
+
+# Rootful docker runs the container build as the host's root: give the files it
+# creates back to the owner of the mounted repository. With rootless podman
+# that owner is root inside the container, and nothing needs to change.
+restore_owner() {
+	local owner
+	owner=$(stat -c %u:%g "$ROOT") || return 0
+	case "$owner" in 0:*) return 0 ;; esac
+	find "$ROOT" -xdev \( ! -user "${owner%:*}" -o ! -group "${owner#*:}" \) \
+		-exec chown -h "$owner" {} + 2>/dev/null || true
+}
+if [ "${CGVPN_IN_CONTAINER:-0}" = 1 ] && [ "$(id -u)" -eq 0 ]; then
+	trap restore_owner EXIT
+fi
+
+# release/BUILDINFO: the GUI commit and the CyberGhost CLI that was bundled
+# (scripts/fetch-cli.sh checks it against scripts/cli.sha256).
+write_buildinfo() {
+	local commit cli_version zip_sum
+	commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+	if [ "$commit" != unknown ] && ! git diff --quiet HEAD -- 2>/dev/null; then
+		commit="$commit-dirty"
+	fi
+	cli_version=$(tr -d '[:space:]' < vendor/cyberghost-cli/version)
+	zip_sum=$(awk -v v="$cli_version" '$1 == v { print $2; exit }' scripts/cli.sha256)
+	{
+		echo "GUI $VERSION $commit"
+		echo "SOURCE_DATE_EPOCH $SOURCE_DATE_EPOCH"
+		echo "CLI $cli_version ${zip_sum:-unpinned} cyberghostvpn-linux-x86_64-$cli_version.zip"
+		echo "CLI-BINARY $cli_version $(sha256sum vendor/cyberghost-cli/cyberghostvpn | cut -d' ' -f1) cyberghostvpn"
+	} > "$OUT/BUILDINFO"
+}
 
 finalize() {
 	echo "==> Installer"
 	bash scripts/make-installer.sh "$VERSION"
-	(cd "$OUT" && sha256sum ./*.deb ./*.rpm ./*.AppImage ./*.pkg.tar.zst ./*.run ./*.tar.gz 2>/dev/null | sed 's#\./##' > SHA256SUMS) || true
+	write_buildinfo
+	(cd "$OUT" && sha256sum ./*.deb ./*.rpm ./*.AppImage ./*.pkg.tar.zst ./*.run ./*.tar.gz ./BUILDINFO 2>/dev/null | sed 's#\./##' > SHA256SUMS) || true
 	echo "Done. Artifacts in release/:"
 	ls -la "$OUT"
 }
@@ -41,11 +78,14 @@ if [ "$MODE" = container ]; then
 	bash scripts/prepare-payload.sh --vendor-only
 	"$ENGINE" build -t cgvpn-gui-builder -f packaging/container/Containerfile packaging/container
 	"$ENGINE" run --rm \
-		-v "$ROOT":/src:Z -w /src \
+		-v "$ROOT":/src:z -w /src \
 		-v cgvpn-cargo-registry:/root/.cargo/registry \
+		-v cgvpn-tauri-cache:/root/.cache/tauri \
 		-e CARGO_TARGET_DIR=/src/build/target-container \
 		-e BUNDLES="$BUNDLES" \
 		-e npm_config_cache=/src/build/npm-cache \
+		-e SOURCE_DATE_EPOCH \
+		-e CGVPN_IN_CONTAINER=1 \
 		-e CGVPN_SKIP_FINAL=1 \
 		-e CGVPN_SKIP_FETCH=1 \
 		cgvpn-gui-builder bash scripts/build.sh --native
@@ -61,7 +101,7 @@ echo "==> Package scripts"
 bash scripts/gen-package-scripts.sh
 
 echo "==> Helper"
-cargo build --release --manifest-path helper/Cargo.toml
+cargo build --locked --release --manifest-path helper/Cargo.toml
 export CGVPN_HELPER_BIN="$TARGET_DIR/release/cyberghost-vpn-helper"
 
 echo "==> Payload"
@@ -75,19 +115,19 @@ fi
 echo "==> Tauri bundles ($BUNDLES)"
 BUNDLE_DIR=$TARGET_DIR/release/bundle
 rm -rf "$BUNDLE_DIR"
-npx tauri build --bundles "$BUNDLES"
+# everything after -- goes to cargo build
+npx tauri build --bundles "$BUNDLES" -- --locked
 
 echo "==> Collecting artifacts"
 rm -rf "$OUT"
 mkdir -p "$OUT"
-find "$BUNDLE_DIR" -maxdepth 2 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.pkg.tar.zst' -o -name 'PKGBUILD' \) -print0 |
+find "$BUNDLE_DIR" -maxdepth 2 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.pkg.tar.zst' \) -print0 |
 	while IFS= read -r -d '' f; do
 		case "$f" in
 			*.deb) dest="cyberghost-vpn-gui_${VERSION}_amd64.deb" ;;
 			*.rpm) dest="cyberghost-vpn-gui-${VERSION}-1.x86_64.rpm" ;;
 			*.AppImage) dest="CyberGhost_VPN-${VERSION}-x86_64.AppImage" ;;
 			*.pkg.tar.zst) dest="cyberghost-vpn-gui-${VERSION}-1-x86_64.pkg.tar.zst" ;;
-			*/PKGBUILD) dest="PKGBUILD" ;;
 		esac
 		cp -f "$f" "$OUT/$dest"
 		echo "  $dest"

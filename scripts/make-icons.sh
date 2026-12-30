@@ -3,6 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+command -v inkscape >/dev/null 2>&1 ||
+	{ echo "error: Inkscape is required to render the icons (install the 'inkscape' package)" >&2; exit 1; }
+
 OUT=src-tauri/icons
 SRC=build/icon-src
 mkdir -p "$OUT" "$SRC"
