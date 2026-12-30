@@ -27,7 +27,7 @@ commit=$(awk '$1 == "GUI" { print $3; exit }' "$DIR/BUILDINFO" 2>/dev/null || tr
 [ -n "$cli" ] || cli=$(tr -d '[:space:]' < vendor/cli/version 2>/dev/null || echo unknown)
 [ -n "$commit" ] || commit=$(git rev-parse HEAD)
 
-prev=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -vx "v$V" |
+prev=$({ git tag --list 'v[0-9]*' --sort=-v:refname | grep -vx "v$V" || true; } |
 	while read -r t; do
 		if [ "$(printf '%s\n%s\n' "${t#v}" "$V" | sort -V | head -n1)" = "${t#v}" ]; then echo "$t"; break; fi
 	done)
