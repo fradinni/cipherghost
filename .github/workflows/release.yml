@@ -79,11 +79,11 @@ jobs:
           bash scripts/bump-version.sh --check
           grep -q "^## \[$VERSION\]" CHANGELOG.md
 
-      - name: Cache the CyberGhost CLI download
+      - name: Cache the official CLI download
         uses: actions/cache@v6
         with:
           path: build/cli-download
-          key: cyberghost-cli-${{ hashFiles('scripts/cli.sha256') }}
+          key: official-cli-${{ hashFiles('scripts/cli.sha256') }}
 
       - name: Build the packages (Ubuntu 22.04 container)
         env:
@@ -93,9 +93,9 @@ jobs:
       - name: Check the artifacts
         run: |
           cd release
-          for f in "CyberGhost_VPN-$VERSION-x86_64.AppImage" "cyberghost-vpn-gui_${VERSION}_amd64.deb" \
-                   "cyberghost-vpn-gui-$VERSION-1.x86_64.rpm" "cyberghost-vpn-gui-$VERSION-1-x86_64.pkg.tar.zst" \
-                   "CyberGhost_VPN-$VERSION-linux-x86_64-setup.run" "cyberghost-vpn-gui-$VERSION-linux-x86_64.tar.gz" \
+          for f in "CipherGhost-$VERSION-x86_64.AppImage" "cipherghost_${VERSION}_amd64.deb" \
+                   "cipherghost-$VERSION-1.x86_64.rpm" "cipherghost-$VERSION-1-x86_64.pkg.tar.zst" \
+                   "CipherGhost-$VERSION-linux-x86_64-setup.run" "cipherghost-$VERSION-linux-x86_64.tar.gz" \
                    BUILDINFO SHA256SUMS; do
             test -s "$f" || { echo "::error::missing $f"; exit 1; }
           done
@@ -111,6 +111,6 @@ jobs:
         run: |
           cd release
           gh release create "v$VERSION" --target "$SHA" \
-            --title "CyberGhost VPN for Linux $VERSION" \
+            --title "CipherGhost $VERSION" \
             --notes-file ../build/release-notes.md \
             ./*.AppImage ./*.deb ./*.rpm ./*.pkg.tar.zst ./*.run ./*.tar.gz BUILDINFO SHA256SUMS

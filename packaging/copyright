@@ -1,23 +1,25 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: cyberghost-vpn-gui
-Upstream-Contact: https://github.com/fradinni/cyberghost-vpn-linux/issues
-Source: https://github.com/fradinni/cyberghost-vpn-linux
-Disclaimer: This is an unofficial client for CyberGhost VPN. It bundles the
- CyberGhost Linux CLI, which is proprietary software of CyberGhost S.R.L. and
- is not covered by the MIT License of the GUI.
+Upstream-Name: cipherghost
+Upstream-Contact: https://github.com/fradinni/cipherghost/issues
+Source: https://github.com/fradinni/cipherghost
+Disclaimer: CipherGhost is an unofficial client for the CyberGhost VPN
+ service. It bundles the official Linux command line client of the service,
+ which is proprietary software of its vendor (see below) and is not covered
+ by the MIT License of CipherGhost.
 
 Files: *
-Copyright: 2026 CyberGhost VPN Linux GUI contributors
+Copyright: 2026 CipherGhost contributors
 License: MIT
 
-Files: usr/lib/cyberghost-vpn-gui/cli/*
+Files: usr/lib/cipherghost/cli/*
 Copyright: CyberGhost S.R.L.
 License: LicenseRef-proprietary
- The CyberGhost Linux CLI (cyberghostvpn, update-systemd-resolved, the CA
- certificates in openvpn/ and wireguard/ and its documentation) is
- proprietary software of CyberGhost S.R.L., shipped unmodified as published
- on the CyberGhost website. It is installed to /usr/local/cyberghost, where
- the CLI expects it. Its use is subject to the CyberGhost terms of service.
+ The official Linux command line client (cyberghostvpn,
+ update-systemd-resolved, the CA certificates in openvpn/ and wireguard/ and
+ its documentation) is proprietary software of its vendor, shipped unmodified
+ as published on the vendor's website. It is installed to
+ /usr/local/cyberghost, where the CLI expects it. Its use is subject to the
+ terms of service of the VPN service.
 
 License: MIT
  Permission is hereby granted, free of charge, to any person obtaining a copy

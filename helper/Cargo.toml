@@ -1,8 +1,8 @@
 [package]
-name = "cyberghost-vpn-helper"
+name = "cipherghost-helper"
 version = "1.1.0"
 edition = "2021"
-description = "Privileged helper for the CyberGhost VPN Linux GUI (runs the CyberGhost CLI as root through polkit)"
+description = "Privileged helper of CipherGhost (runs the official VPN command line client as root through polkit)"
 license = "MIT"
 
 [dependencies]

@@ -1,6 +1,6 @@
 # Releasing
 
-How a new version of CyberGhost VPN for Linux is numbered, built and published. For
+How a new version of CipherGhost is numbered, built and published. For
 building on its own, see [Development](development.md).
 
 - [Bumping the version](#bumping-the-version)

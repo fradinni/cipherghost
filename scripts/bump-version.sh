@@ -27,9 +27,9 @@ versions() {
 	echo "package-lock.json(packages) $(node -p "require('./package-lock.json').packages[''].version")"
 	echo "src-tauri/tauri.conf.json $(node -p "require('./src-tauri/tauri.conf.json').version")"
 	echo "src-tauri/Cargo.toml $(awk -F'"' '/^\[/ { p = ($0 == "[package]") } p && $1 ~ /^version *= */ { print $2; exit }' src-tauri/Cargo.toml)"
-	echo "src-tauri/Cargo.lock $(awk -F'"' '$0 == "name = \"cyberghost-vpn-gui\"" { getline; print $2; exit }' src-tauri/Cargo.lock)"
+	echo "src-tauri/Cargo.lock $(awk -F'"' '$0 == "name = \"cipherghost\"" { getline; print $2; exit }' src-tauri/Cargo.lock)"
 	echo "src/lib/mock.ts $(sed -n 's/.*appVersion: "\([^"]*\)".*/\1/p' src/lib/mock.ts)"
-	echo "packaging/org.cgvpn.gui.metainfo.xml $(sed -n 's/.*<release version="\([^"]*\)".*/\1/p' packaging/org.cgvpn.gui.metainfo.xml | head -n1)"
+	echo "packaging/io.github.fradinni.cipherghost.metainfo.xml $(sed -n 's/.*<release version="\([^"]*\)".*/\1/p' packaging/io.github.fradinni.cipherghost.metainfo.xml | head -n1)"
 	echo "CHANGELOG.md $(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' CHANGELOG.md | head -n1)"
 }
 
@@ -131,12 +131,12 @@ set_versions() {
 		{ print }
 	' src-tauri/Cargo.toml > src-tauri/Cargo.toml.new && mv src-tauri/Cargo.toml.new src-tauri/Cargo.toml
 	awk -v new="$new" '
-		$0 == "name = \"cyberghost-vpn-gui\"" { print; getline; print "version = \"" new "\""; next }
+		$0 == "name = \"cipherghost\"" { print; getline; print "version = \"" new "\""; next }
 		{ print }
 	' src-tauri/Cargo.lock > src-tauri/Cargo.lock.new && mv src-tauri/Cargo.lock.new src-tauri/Cargo.lock
 	sed -i "s/appVersion: \"[^\"]*\"/appVersion: \"$new\"/" src/lib/mock.ts
-	sed -i "s|^\([[:space:]]*\)<releases>|&\n\1  <release version=\"$new\" date=\"$today\"/>|" packaging/org.cgvpn.gui.metainfo.xml
-	# file names in the README: CyberGhost_VPN-1.0.0-..., cyberghost-vpn-gui_1.0.0_amd64.deb, ...
+	sed -i "s|^\([[:space:]]*\)<releases>|&\n\1  <release version=\"$new\" date=\"$today\"/>|" packaging/io.github.fradinni.cipherghost.metainfo.xml
+	# file names in the README: CipherGhost-1.0.0-..., cipherghost_1.0.0_amd64.deb, ...
 	sed -i "s/\([-_]\)${old//./\\.}\([-_]\)/\1$new\2/g" README.md
 }
 
@@ -178,7 +178,7 @@ echo "$OLD -> $NEW"
 echo
 echo "$ENTRY"
 FILES=(package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
-	src/lib/mock.ts packaging/org.cgvpn.gui.metainfo.xml README.md CHANGELOG.md)
+	src/lib/mock.ts packaging/io.github.fradinni.cipherghost.metainfo.xml README.md CHANGELOG.md)
 if [ "$COMMIT" = 1 ]; then
 	git add -- "${FILES[@]}"
 	git commit -q -m "Release v$NEW" -- "${FILES[@]}"

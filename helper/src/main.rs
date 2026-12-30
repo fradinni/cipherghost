@@ -1,11 +1,11 @@
-//! Privileged helper for the CyberGhost VPN Linux GUI.
+//! Privileged helper of CipherGhost.
 //!
 //! The GUI runs unprivileged. Every operation that needs root (connecting,
 //! disconnecting, account setup, kill switch) goes through this binary, which is
 //! started with `pkexec` and authorised by the polkit policy
-//! `org.cgvpn.gui.helper`.
+//! `io.github.fradinni.cipherghost.helper`.
 //!
-//! The helper only ever executes the CyberGhost CLI installed at
+//! The helper only ever executes the official VPN CLI installed at
 //! `/usr/local/cyberghost/cyberghostvpn` (root owned) with a fixed, validated set
 //! of arguments, plus `nft`, `ip`, `wg` and `wg-quick` from the system
 //! directories. Output is relayed line by line on stdout; lines starting with
@@ -29,14 +29,15 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CLI_PATH: &str = "/usr/local/cyberghost/cyberghostvpn";
 const RESOLVED_HOOK: &str = "/usr/local/cyberghost/update-systemd-resolved";
 const OPENVPN_CD: &str = "/usr/local/cyberghost/openvpn";
-const RUN_DIR: &str = "/run/cyberghost-vpn-gui";
-const KS_MARKER: &str = "/run/cyberghost-vpn-gui/killswitch";
-const TUNNEL_FILE: &str = "/run/cyberghost-vpn-gui/tunnel";
-const IPV6_SAVED: &str = "/run/cyberghost-vpn-gui/ipv6-saved";
-const LOCK_FILE: &str = "/run/cyberghost-vpn-gui/lock";
-const CONNECT_PID: &str = "/run/cyberghost-vpn-gui/connect.pid";
-const KS_TABLE: &str = "cgvpn_killswitch";
-const V6_TABLE: &str = "cgvpn_v6guard";
+const RUN_DIR: &str = "/run/cipherghost";
+const KS_MARKER: &str = "/run/cipherghost/killswitch";
+const TUNNEL_FILE: &str = "/run/cipherghost/tunnel";
+const IPV6_SAVED: &str = "/run/cipherghost/ipv6-saved";
+const LOCK_FILE: &str = "/run/cipherghost/lock";
+const CONNECT_PID: &str = "/run/cipherghost/connect.pid";
+const KS_TABLE: &str = "cipherghost_killswitch";
+const V6_TABLE: &str = "cipherghost_v6guard";
+/// The WireGuard interface created by the CLI.
 const WG_IFACE: &str = "cyberghost";
 const WG_DEFAULT_TABLE: u32 = 51820;
 const SAFE_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
@@ -56,7 +57,7 @@ const LOG_TAIL: u64 = 256 * 1024;
 const MAX_CONFIG: u64 = 64 * 1024;
 
 const CANCELLED_MSG: &str = "The connection was cancelled.";
-const TIMEOUT_MSG: &str = "The CyberGhost CLI did not respond in time.";
+const TIMEOUT_MSG: &str = "The VPN client did not respond in time.";
 
 const PRIVATE4: &str = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255";
 const PRIVATE6: &str = "fc00::/7, fe80::/10, ff00::/8";
@@ -119,7 +120,7 @@ fn run(args: &[String]) -> Result<i32, String> {
 
 fn print_help() {
     println!(
-        "cyberghost-vpn-helper {VERSION}\n\nUsage (through pkexec):\n  \
+        "cipherghost-helper {VERSION}\n\nUsage (through pkexec):\n  \
          connect --protocol openvpn|wireguard [--transport udp|tcp] [--type traffic|streaming|torrent]\n          \
          [--service NAME] --country CC [--city NAME] [--server NAME] [--killswitch] [--allow-lan]\n  \
          disconnect       (also cancels a connect that is still running)\n  \
@@ -218,7 +219,7 @@ impl Caller {
         }
     }
 
-    /// The CyberGhost CLI hardcodes the home directory to /home/<user>.
+    /// The CLI hardcodes the home directory to /home/<user>.
     fn home(&self) -> String {
         format!("/home/{}", self.name)
     }
@@ -500,7 +501,7 @@ fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
 // Running the CLI inside a pseudo terminal
 // ---------------------------------------------------------------------------
 
-/// Runs the CyberGhost CLI as root for `caller`.
+/// Runs the CLI as root for `caller`.
 ///
 /// The CLI is a PyInstaller binary: on a pipe its stdout is block buffered, so
 /// progress messages would only arrive when it exits. Running it on a pty makes
@@ -716,7 +717,7 @@ fn verify_root_owned(path: &str) -> Result<(), String> {
 
 fn verify_cli() -> Result<(), String> {
     if fs::symlink_metadata(CLI_PATH).is_err() {
-        return Err(format!("the CyberGhost CLI is not installed ({CLI_PATH})"));
+        return Err(format!("the VPN client (official CLI) is not installed ({CLI_PATH})"));
     }
     verify_root_owned(CLI_PATH)?;
     // OpenVPN runs this hook as root.
@@ -777,7 +778,7 @@ fn cmdline_value(raw: &[u8], flag: &str) -> Option<String> {
 }
 
 /// The CLI starts OpenVPN with `--cd /usr/local/cyberghost/openvpn`.
-fn is_cyberghost_openvpn_cmdline(raw: &[u8]) -> bool {
+fn is_cli_openvpn_cmdline(raw: &[u8]) -> bool {
     cmdline_args(raw).windows(2).any(|w| w[0] == b"--cd" && w[1] == OPENVPN_CD.as_bytes())
 }
 
@@ -794,9 +795,9 @@ fn owned_by_system(status: &str) -> bool {
     })
 }
 
-/// OpenVPN processes started by the CyberGhost CLI (a regular user cannot
+/// OpenVPN processes started by the CLI (a regular user cannot
 /// start a look-alike: it would not run under a system uid).
-fn cyberghost_openvpn_pids() -> Vec<i32> {
+fn cli_openvpn_pids() -> Vec<i32> {
     let mut pids = Vec::new();
     let Ok(entries) = fs::read_dir("/proc") else { return pids };
     for e in entries.flatten() {
@@ -807,7 +808,7 @@ fn cyberghost_openvpn_pids() -> Vec<i32> {
         }
         let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
         let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
-        if is_cyberghost_openvpn_cmdline(&cmdline) && owned_by_system(&status) {
+        if is_cli_openvpn_cmdline(&cmdline) && owned_by_system(&status) {
             pids.push(pid);
         }
     }
@@ -816,7 +817,7 @@ fn cyberghost_openvpn_pids() -> Vec<i32> {
 }
 
 fn cg_tunnel_up() -> bool {
-    wireguard_up() || !cyberghost_openvpn_pids().is_empty()
+    wireguard_up() || !cli_openvpn_pids().is_empty()
 }
 
 fn iface_exists(name: &str) -> bool {
@@ -871,7 +872,7 @@ fn safe_log_path(path: &str) -> bool {
     p.starts_with(LOG_ROOT) && p.components().all(|c| matches!(c, Component::RootDir | Component::Normal(_)))
 }
 
-/// The last 256 KiB of a CyberGhost OpenVPN log.
+/// The last 256 KiB of an OpenVPN log of the CLI.
 fn read_log_tail(path: &str) -> Option<String> {
     if !safe_log_path(path) {
         return None;
@@ -891,7 +892,7 @@ fn read_log_tail(path: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&data).into_owned())
 }
 
-/// The log named by the `--log` argument of a CyberGhost OpenVPN process.
+/// The log named by the `--log` argument of an OpenVPN process of the CLI.
 fn openvpn_log(pid: i32) -> Option<String> {
     let cmdline = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     read_log_tail(&cmdline_value(&cmdline, "--log")?)
@@ -912,12 +913,12 @@ fn openvpn_iface(pid: i32) -> Option<String> {
     numbered_tun_interfaces().into_iter().next()
 }
 
-/// The interface and OpenVPN pid (0 for WireGuard) of the CyberGhost tunnel.
+/// The interface and OpenVPN pid (0 for WireGuard) of the tunnel of the CLI.
 fn current_tunnel(protocol: &str) -> Option<(String, i32)> {
     if protocol == "wireguard" {
         wireguard_up().then(|| (WG_IFACE.to_string(), 0))
     } else {
-        let pid = *cyberghost_openvpn_pids().first()?;
+        let pid = *cli_openvpn_pids().first()?;
         openvpn_iface(pid).map(|iface| (iface, pid))
     }
 }
@@ -936,7 +937,7 @@ fn print_status() {
     let ks = if Path::new(KS_MARKER).exists() { "on" } else { "off" };
     if wireguard_up() {
         emit(&format!("@@STATUS up wireguard {WG_IFACE} killswitch={ks}"));
-    } else if let Some(pid) = cyberghost_openvpn_pids().first() {
+    } else if let Some(pid) = cli_openvpn_pids().first() {
         let iface = openvpn_iface(*pid).unwrap_or_else(|| "tun0".into());
         emit(&format!("@@STATUS up openvpn {iface} killswitch={ks}"));
     } else {
@@ -1039,10 +1040,10 @@ fn connect_attempt(caller: &Caller, o: &ConnectOptions) -> Result<(String, i32),
             if cancelled() {
                 return Err(e);
             }
-            warn(&format!("The CyberGhost CLI could not stop the connection: {e}"));
+            warn(&format!("The VPN client could not stop the connection: {e}"));
         }
     }
-    stop_cyberghost_tunnels();
+    stop_vpn_tunnels();
     repair_network();
     remove_tunnel_file();
     save_ipv6_state();
@@ -1139,7 +1140,7 @@ fn connect_established(o: &ConnectOptions, was_blocking: bool, iface: &str, pid:
 }
 
 fn connect_failed(o: &ConnectOptions, was_blocking: bool) {
-    stop_cyberghost_tunnels();
+    stop_vpn_tunnels();
     if was_blocking {
         if let Err(e) = killswitch_load(&KsState::Blocked, o.allow_lan, &o.protocol) {
             warn(&format!("Kill switch could not be enabled: {e}"));
@@ -1174,10 +1175,10 @@ fn disconnect(caller: &Caller) -> Result<i32, String> {
         let root = Caller::root();
         let cli_caller = if caller.maintenance || check_cg_home(caller).is_ok() { caller } else { &root };
         if let Err(e) = run_cli(cli_caller, &["--stop".into()], None, &[], STOP_TIMEOUT, relay) {
-            warn(&format!("The CyberGhost CLI could not stop the connection: {e}"));
+            warn(&format!("The VPN client could not stop the connection: {e}"));
         }
     }
-    stop_cyberghost_tunnels();
+    stop_vpn_tunnels();
     if cg_tunnel_up() {
         emit("@@RESULT fail A VPN tunnel is still active.");
         return Ok(1);
@@ -1216,12 +1217,12 @@ fn cleanup() -> Result<i32, String> {
 // Network repair
 // ---------------------------------------------------------------------------
 
-/// Stops only the CyberGhost tunnels (other VPNs are left alone).
-fn stop_cyberghost_tunnels() {
+/// Stops only the tunnels of the CLI (other VPNs are left alone).
+fn stop_vpn_tunnels() {
     if wireguard_up() {
         run_quiet("wg-quick", &["down", WG_IFACE]);
     }
-    for pid in cyberghost_openvpn_pids() {
+    for pid in cli_openvpn_pids() {
         unsafe { libc::kill(pid, libc::SIGTERM) };
     }
     wait_until(Duration::from_secs(3), || !cg_tunnel_up());
@@ -1245,7 +1246,7 @@ fn looks_like_cli_resolv_conf(text: &str) -> bool {
 /// IPv6 sysctls the CLI changed.
 fn repair_network() {
     let wg = wireguard_up();
-    let ovpn = !cyberghost_openvpn_pids().is_empty();
+    let ovpn = !cli_openvpn_pids().is_empty();
     if !wg {
         restore_wg_resolv_conf();
         remove_wg_quick_rules();
@@ -1620,7 +1621,7 @@ fn socket_inodes(pid: i32) -> Vec<u64> {
         })
 }
 
-/// The server a CyberGhost OpenVPN process talks to: its connected sockets,
+/// The server an OpenVPN process of the CLI talks to: its connected sockets,
 /// else the peer named in its log.
 fn openvpn_endpoints(pid: i32) -> Vec<String> {
     let mut found = Vec::new();
@@ -1702,7 +1703,7 @@ fn as_user<T>(caller: &Caller, f: impl FnOnce() -> T) -> Result<T, String> {
 
 fn home_error(caller: &Caller) -> String {
     format!(
-        "the CyberGhost CLI requires the home directory /home/{} (it is hardcoded in the CLI), a real directory owned by {}",
+        "the VPN client requires the home directory /home/{} (it is hardcoded in the CLI), a real directory owned by {}",
         caller.name, caller.name
     )
 }
@@ -1959,7 +1960,7 @@ mod tests {
     #[test]
     fn pty_times_out_and_kills_the_group() {
         let start = Instant::now();
-        let marker = std::env::temp_dir().join(format!("cgvpn-pty-timeout-{}", std::process::id()));
+        let marker = std::env::temp_dir().join(format!("cipherghost-pty-timeout-{}", std::process::id()));
         let script = format!("(sleep 3; touch '{}') & echo started; sleep 30", marker.display());
         let mut seen = Vec::new();
         let res = run_on_pty("/bin/sh", &s(&["-c", &script]), None, &[], Duration::from_millis(600), |l| seen.push(l.to_string()));
@@ -2066,14 +2067,14 @@ mod tests {
     }
 
     #[test]
-    fn matches_only_cyberghost_openvpn() {
+    fn matches_only_cli_openvpn() {
         let cg = b"/usr/sbin/openvpn\0--config\0/usr/local/cyberghost/openvpn/openvpn.ovpn\0--cd\0/usr/local/cyberghost/openvpn\0--remote\0x\x00443\0--log\0/var/log/cyberghost/alice/1.log\0--daemon\0";
-        assert!(is_cyberghost_openvpn_cmdline(cg));
+        assert!(is_cli_openvpn_cmdline(cg));
         assert_eq!(cmdline_value(cg, "--log").as_deref(), Some("/var/log/cyberghost/alice/1.log"));
-        assert!(!is_cyberghost_openvpn_cmdline(b"openvpn\0--config\0/etc/openvpn/client.conf\0"));
-        assert!(!is_cyberghost_openvpn_cmdline(b"openvpn\0--cd\0/usr/local/cyberghost/openvpn-evil\0"));
-        assert!(!is_cyberghost_openvpn_cmdline(b"openvpn\0--cd /usr/local/cyberghost/openvpn\0"));
-        assert!(!is_cyberghost_openvpn_cmdline(b""));
+        assert!(!is_cli_openvpn_cmdline(b"openvpn\0--config\0/etc/openvpn/client.conf\0"));
+        assert!(!is_cli_openvpn_cmdline(b"openvpn\0--cd\0/usr/local/cyberghost/openvpn-evil\0"));
+        assert!(!is_cli_openvpn_cmdline(b"openvpn\0--cd /usr/local/cyberghost/openvpn\0"));
+        assert!(!is_cli_openvpn_cmdline(b""));
         assert!(owned_by_system("Name:\topenvpn\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\n"));
         assert!(owned_by_system("Uid:\t65534\t65534\t65534\t65534\n"));
         assert!(!owned_by_system("Uid:\t1000\t1000\t1000\t1000\n"));
@@ -2123,7 +2124,7 @@ mod tests {
             return None;
         }
         let n = NFT_FILES.fetch_add(1, Ordering::SeqCst);
-        let path = std::env::temp_dir().join(format!("cgvpn-nft-{}-{n}.nft", std::process::id()));
+        let path = std::env::temp_dir().join(format!("cipherghost-nft-{}-{n}.nft", std::process::id()));
         fs::write(&path, rules).unwrap();
         let p = path.display().to_string();
         let check = Command::new("unshare").args(["-rn", "nft", "-c", "-f", &p]).output().unwrap();
@@ -2169,7 +2170,7 @@ mod tests {
             for allow_lan in [false, true] {
                 let rules = killswitch_rules(state, allow_lan);
                 let out = output_chain(&rules);
-                assert!(rules.starts_with("table inet cgvpn_killswitch\ndelete table inet cgvpn_killswitch\n"));
+                assert!(rules.starts_with("table inet cipherghost_killswitch\ndelete table inet cipherghost_killswitch\n"));
                 assert!(out.contains("policy drop"));
                 assert!(out.contains("oifname \"lo\" accept"));
                 assert!(out.contains("udp sport 546 udp dport 547 accept"));
@@ -2232,7 +2233,7 @@ mod tests {
     fn renders_ipv6_guard() {
         for (tunnel, allow_lan) in [("tun0", false), ("cyberghost", true)] {
             let rules = v6guard_rules(tunnel, allow_lan);
-            assert!(rules.starts_with("table inet cgvpn_v6guard\ndelete table inet cgvpn_v6guard\n"));
+            assert!(rules.starts_with("table inet cipherghost_v6guard\ndelete table inet cipherghost_v6guard\n"));
             assert!(rules.contains("reject with icmpv6 type admin-prohibited"));
             assert!(rules.contains(&format!("oifname {{ \"lo\", \"{tunnel}\" }} accept")));
             assert_eq!(rules.contains("elements = { fe80::/10, ff00::/8, fc00::/7 }"), allow_lan);

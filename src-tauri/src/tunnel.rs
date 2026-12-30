@@ -1,5 +1,5 @@
-//! Finds the active CyberGhost tunnel: the WireGuard interface, or the
-//! interface of the OpenVPN process started by the CyberGhost CLI.
+//! Finds the active VPN tunnel: the WireGuard interface, or the interface of
+//! the OpenVPN process started by the CLI.
 
 use crate::paths;
 use std::fs::{self, File};
@@ -7,7 +7,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-const CG_OPENVPN_DIR: &str = "/usr/local/cyberghost/openvpn";
+const CLI_OPENVPN_DIR: &str = "/usr/local/cyberghost/openvpn";
 const LOG_ROOT: &str = "/var/log/cyberghost/";
 pub const LOG_WINDOW: u64 = 64 * 1024;
 
@@ -23,7 +23,7 @@ pub struct OpenVpnProcess {
     pub log: Option<PathBuf>,
 }
 
-/// Contents of /run/cyberghost-vpn-gui/tunnel, written by the helper:
+/// Contents of /run/cipherghost/tunnel, written by the helper:
 /// `<protocol> <iface> <openvpn-pid-or-0> <wg-fwmark-or-0>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TunnelRecord {
@@ -48,15 +48,15 @@ fn args(cmdline: &[u8]) -> Vec<&[u8]> {
 }
 
 /// The CLI starts OpenVPN with `--cd /usr/local/cyberghost/openvpn`.
-pub fn is_cyberghost_openvpn(cmdline: &[u8]) -> bool {
-    let dir = CG_OPENVPN_DIR.as_bytes();
+pub fn is_cli_openvpn(cmdline: &[u8]) -> bool {
+    let dir = CLI_OPENVPN_DIR.as_bytes();
     args(cmdline).windows(2).any(|w| {
         let value = w[1].strip_suffix(b"/").unwrap_or(w[1]);
         w[0] == b"--cd" && value == dir
     })
 }
 
-/// The `--log` file of a CyberGhost OpenVPN command line (under /var/log/cyberghost).
+/// The `--log` file of a CLI OpenVPN command line (under /var/log/cyberghost).
 pub fn log_path(cmdline: &[u8]) -> Option<PathBuf> {
     let list = args(cmdline);
     let value = list.windows(2).find(|w| w[0] == b"--log" || w[0] == b"--log-append").map(|w| w[1])?;
@@ -125,8 +125,8 @@ pub fn ifindex(iface: &str) -> Option<u32> {
     fs::read_to_string(format!("/sys/class/net/{iface}/ifindex")).ok()?.trim().parse().ok()
 }
 
-/// The OpenVPN process started by the CyberGhost CLI, if any.
-pub fn cyberghost_openvpn() -> Option<OpenVpnProcess> {
+/// The OpenVPN process started by the CLI, if any.
+pub fn cli_openvpn() -> Option<OpenVpnProcess> {
     let entries = fs::read_dir("/proc").ok()?;
     entries.flatten().find_map(|e| {
         let pid: u32 = e.file_name().to_str()?.parse().ok()?;
@@ -135,7 +135,7 @@ pub fn cyberghost_openvpn() -> Option<OpenVpnProcess> {
             return None;
         }
         let cmdline = fs::read(e.path().join("cmdline")).ok()?;
-        is_cyberghost_openvpn(&cmdline).then(|| OpenVpnProcess { pid, log: log_path(&cmdline) })
+        is_cli_openvpn(&cmdline).then(|| OpenVpnProcess { pid, log: log_path(&cmdline) })
     })
 }
 
@@ -196,13 +196,13 @@ fn openvpn_iface(proc: &OpenVpnProcess) -> Option<String> {
     fallback_iface()
 }
 
-/// The active CyberGhost tunnel. Other VPNs (Tailscale, WARP, ZeroTier,
+/// The active tunnel of the CLI. Other VPNs (Tailscale, WARP, ZeroTier,
 /// other OpenVPN instances) are ignored.
 pub fn detect() -> Option<Tunnel> {
     if iface_exists(paths::WG_IFACE) {
         return Some(Tunnel { protocol: "wireguard".into(), iface: paths::WG_IFACE.into() });
     }
-    let proc = cyberghost_openvpn()?;
+    let proc = cli_openvpn()?;
     openvpn_iface(&proc).map(|iface| Tunnel { protocol: "openvpn".into(), iface })
 }
 
@@ -220,19 +220,19 @@ mod tests {
     }
 
     #[test]
-    fn identifies_the_cyberghost_openvpn() {
+    fn identifies_the_cli_openvpn() {
         let cg = cmdline(&[
             "openvpn", "--daemon", "--cd", "/usr/local/cyberghost/openvpn/", "--config", "openvpn.ovpn", "--log",
             "/var/log/cyberghost/me/1700000000.log",
         ]);
-        assert!(is_cyberghost_openvpn(&cg));
+        assert!(is_cli_openvpn(&cg));
         assert_eq!(log_path(&cg), Some(PathBuf::from("/var/log/cyberghost/me/1700000000.log")));
 
         let other = cmdline(&["openvpn", "--config", "/etc/openvpn/client/work.conf", "--log", "/tmp/x.log"]);
-        assert!(!is_cyberghost_openvpn(&other));
+        assert!(!is_cli_openvpn(&other));
         assert_eq!(log_path(&other), None);
-        assert!(!is_cyberghost_openvpn(&cmdline(&["openvpn", "--cd", "/usr/local/cyberghost/openvpnx"])));
-        assert!(!is_cyberghost_openvpn(&cmdline(&["openvpn", "/usr/local/cyberghost/openvpn", "--cd"])));
+        assert!(!is_cli_openvpn(&cmdline(&["openvpn", "--cd", "/usr/local/cyberghost/openvpnx"])));
+        assert!(!is_cli_openvpn(&cmdline(&["openvpn", "/usr/local/cyberghost/openvpn", "--cd"])));
         assert_eq!(log_path(&cmdline(&["openvpn", "--log", "/var/log/cyberghost/../../etc/shadow.log"])), None);
     }
 
@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn reads_file_windows() {
-        let path = std::env::temp_dir().join(format!("cgvpn-tail-test-{}.log", std::process::id()));
+        let path = std::env::temp_dir().join(format!("cipherghost-tail-test-{}.log", std::process::id()));
         fs::write(&path, "first line\nsecond line\nthird\n").unwrap();
         assert_eq!(read_tail(&path, 13).as_deref(), Some("third\n"));
         assert_eq!(read_tail(&path, 1000).as_deref(), Some("first line\nsecond line\nthird\n"));

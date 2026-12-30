@@ -4,8 +4,8 @@ release/
 src-tauri/target/
 helper/target/
 src-tauri/gen/
-# Proprietary CyberGhost CLI payload, copied by scripts/fetch-cli.sh
-vendor/cyberghost-cli/
+# Proprietary VPN CLI payload, copied by scripts/fetch-cli.sh
+vendor/cli/
 build/
 *.log
 .playwright-mcp/

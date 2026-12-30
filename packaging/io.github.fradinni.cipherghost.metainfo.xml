@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.fradinni.cipherghost</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT AND LicenseRef-proprietary</project_license>
+  <name>CipherGhost</name>
+  <summary>A CyberGhost VPN client for Linux</summary>
+  <developer id="io.github.fradinni">
+    <name>CipherGhost contributors</name>
+  </developer>
+  <description>
+    <p>
+      CipherGhost is a desktop VPN client for Linux, built on the official
+      command line client of the VPN service. Connect in one click to the best location, browse countries,
+      cities and servers, use streaming and torrenting servers, keep favorites and switch
+      between WireGuard and OpenVPN. Includes a kill switch, auto-connect, a system tray
+      icon and desktop notifications.
+    </p>
+    <p>
+      This is an unofficial client. A CyberGhost VPN subscription is required. The bundled
+      command line client is proprietary software of its vendor.
+    </p>
+  </description>
+  <launchable type="desktop-id">cipherghost.desktop</launchable>
+  <provides>
+    <binary>cipherghost</binary>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>Security</category>
+  </categories>
+  <keywords>
+    <keyword>VPN</keyword>
+    <keyword>CipherGhost</keyword>
+    <keyword>Linux</keyword>
+    <keyword>WireGuard</keyword>
+    <keyword>OpenVPN</keyword>
+  </keywords>
+  <url type="homepage">https://github.com/fradinni/cipherghost</url>
+  <url type="bugtracker">https://github.com/fradinni/cipherghost/issues</url>
+  <url type="vcs-browser">https://github.com/fradinni/cipherghost</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Connected to the best location</caption>
+      <image type="source" width="380" height="660">https://raw.githubusercontent.com/fradinni/cipherghost/main/docs/screenshots/connected.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Server browser with countries, cities and servers</caption>
+      <image type="source" width="1140" height="680">https://raw.githubusercontent.com/fradinni/cipherghost/main/docs/screenshots/expanded.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Settings: protocol, kill switch and smart rules</caption>
+      <image type="source" width="1140" height="680">https://raw.githubusercontent.com/fradinni/cipherghost/main/docs/screenshots/settings.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Cities of a country in the light theme</caption>
+      <image type="source" width="1140" height="680">https://raw.githubusercontent.com/fradinni/cipherghost/main/docs/screenshots/cities-light.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-30"/>
+  </releases>
+</component>

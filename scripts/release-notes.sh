@@ -1,7 +1,7 @@
 #!/bin/bash
 # Writes the GitHub release notes of a version to stdout: what the app is,
 # what changed (its CHANGELOG.md entry), the downloads, how to install them,
-# the bundled CyberGhost CLI and the checksums.
+# the bundled official CLI and the checksums.
 #
 # Usage: scripts/release-notes.sh [VERSION] [RELEASE_DIR]
 #   VERSION       default: package.json
@@ -24,7 +24,7 @@ changes=$(awk -v v="$V" '
 cli=$(awk '$1 == "CLI" { print $2; exit }' "$DIR/BUILDINFO" 2>/dev/null || true)
 cli_zip_sum=$(awk '$1 == "CLI" { print $3; exit }' "$DIR/BUILDINFO" 2>/dev/null || true)
 commit=$(awk '$1 == "GUI" { print $3; exit }' "$DIR/BUILDINFO" 2>/dev/null || true)
-[ -n "$cli" ] || cli=$(tr -d '[:space:]' < vendor/cyberghost-cli/version 2>/dev/null || echo unknown)
+[ -n "$cli" ] || cli=$(tr -d '[:space:]' < vendor/cli/version 2>/dev/null || echo unknown)
 [ -n "$commit" ] || commit=$(git rev-parse HEAD)
 
 prev=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -vx "v$V" |
@@ -32,16 +32,16 @@ prev=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -vx "v$V" |
 		if [ "$(printf '%s\n%s\n' "${t#v}" "$V" | sort -V | head -n1)" = "${t#v}" ]; then echo "$t"; break; fi
 	done)
 
-APPIMAGE="CyberGhost_VPN-$V-x86_64.AppImage"
-DEB="cyberghost-vpn-gui_${V}_amd64.deb"
-RPM="cyberghost-vpn-gui-$V-1.x86_64.rpm"
-ARCH="cyberghost-vpn-gui-$V-1-x86_64.pkg.tar.zst"
-RUN="CyberGhost_VPN-$V-linux-x86_64-setup.run"
-TAR="cyberghost-vpn-gui-$V-linux-x86_64.tar.gz"
+APPIMAGE="CipherGhost-$V-x86_64.AppImage"
+DEB="cipherghost_${V}_amd64.deb"
+RPM="cipherghost-$V-1.x86_64.rpm"
+ARCH="cipherghost-$V-1-x86_64.pkg.tar.zst"
+RUN="CipherGhost-$V-linux-x86_64-setup.run"
+TAR="cipherghost-$V-linux-x86_64.tar.gz"
 
 cat <<EOF
-**CyberGhost VPN for Linux** is a desktop app for CyberGhost VPN, modeled on the official
-Windows and macOS clients. It bundles the official CyberGhost Linux CLI $cli, so there is
+**CipherGhost** is a CyberGhost VPN client for Linux, with its own adaptive interface built
+for Linux desktops. It bundles the official Linux CLI $cli of the service, so there is
 nothing else to download: WireGuard® and OpenVPN, a server browser with streaming and
 torrenting servers, an nftables kill switch with IPv6 leak protection, smart rules, a tray
 icon and notifications.
@@ -89,12 +89,12 @@ chmod +x $APPIMAGE && ./$APPIMAGE
 \`\`\`
 
 The packages pull in \`openvpn\`, \`wireguard-tools\`, \`nftables\` and \`polkit\`. Then open
-the app and log in with your CyberGhost username and password.
+the app and log in with the username and password of your VPN account.
 
 ## Build
 
 - Built from commit \`$commit\` in an Ubuntu 22.04 container.
-- Bundled CyberGhost Linux CLI $cli${cli_zip_sum:+ (official zip SHA-256 \`$cli_zip_sum\`)}.
+- Bundled official Linux CLI $cli${cli_zip_sum:+ (official zip SHA-256 \`$cli_zip_sum\`)}.
 EOF
 if [ -s "$DIR/SHA256SUMS" ]; then
 	printf '\n### SHA-256\n\n```\n%s\n```\n' "$(cat "$DIR/SHA256SUMS")"

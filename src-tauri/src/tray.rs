@@ -79,18 +79,18 @@ fn run_action(app: &AppHandle, action: &'static str) {
             (_, Phase::Disconnecting) => return,
         };
         if let Err(e) = result {
-            vpn::notify(&app, "CyberGhost VPN", &e);
+            vpn::notify(&app, "CipherGhost", &e);
         }
     });
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "Not connected", false, None::<&str>)?;
-    let show = MenuItem::with_id(app, "show", "Show CyberGhost VPN", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "Show CipherGhost", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "Connect to Best location", true, None::<&str>)?;
     let unblock = MenuItem::with_id(app, "unblock", "Unblock internet", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit CyberGhost VPN", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit CipherGhost", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
@@ -105,7 +105,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     )?;
 
     let mut builder = TrayIconBuilder::with_id("main")
-        .tooltip("CyberGhost VPN")
+        .tooltip("CipherGhost")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {

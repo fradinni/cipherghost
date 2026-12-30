@@ -186,7 +186,7 @@ pub fn notify(app: &AppHandle, title: &str, body: &str) {
         .builder()
         .title(title)
         .body(body)
-        .icon("cyberghost-vpn-gui")
+        .icon("cipherghost")
         .show();
 }
 
@@ -194,7 +194,7 @@ fn killswitch_marker() -> bool {
     Path::new(paths::KS_MARKER).exists()
 }
 
-/// The CyberGhost tunnel, minus one that was declared dead.
+/// The VPN tunnel, minus one that was declared dead.
 fn visible_tunnel(state: &AppState) -> Option<Tunnel> {
     let found = tunnel::detect();
     let mut ignored = state.ignored_tunnel.lock().unwrap();
@@ -441,19 +441,19 @@ async fn connect_with(app: AppHandle, target: Option<ConnectTarget>, origin: Ori
                 iface,
             };
             if let Err(e) = session.save() {
-                eprintln!("cyberghost-vpn-gui: {e}");
+                eprintln!("cipherghost: {e}");
             }
             if origin == Origin::User {
                 if let Err(e) = save_settings(&app, |s| {
                     s.remember_target(&requested);
                     Ok(())
                 }) {
-                    eprintln!("cyberghost-vpn-gui: {e}");
+                    eprintln!("cipherghost: {e}");
                 }
             }
-            notify(&app, "CyberGhost VPN", &format!("Connected to {}", resolved.label()));
+            notify(&app, "CipherGhost", &format!("Connected to {}", resolved.label()));
             for w in &outcome.warnings {
-                notify(&app, "CyberGhost VPN", w);
+                notify(&app, "CipherGhost", w);
             }
             spawn_ip_refresh(app.clone(), Duration::from_millis(1500));
         }
@@ -476,7 +476,7 @@ async fn connect_with(app: AppHandle, target: Option<ConnectTarget>, origin: Ori
                 Origin::Reconnect { last } => last,
             };
             if !cancelled && report {
-                notify(&app, "CyberGhost VPN", &format!("Connection failed: {last_error}"));
+                notify(&app, "CipherGhost", &format!("Connection failed: {last_error}"));
             }
             spawn_ip_refresh(app.clone(), Duration::from_millis(300));
         }
@@ -558,7 +558,7 @@ pub async fn disconnect(app: AppHandle) -> Result<VpnStatus, String> {
             s.blocked = ks;
             s.last_error = error.clone();
         });
-        notify(&app, "CyberGhost VPN", "Disconnected. Your connection is no longer protected.");
+        notify(&app, "CipherGhost", "Disconnected. Your connection is no longer protected.");
         spawn_ip_refresh(app.clone(), Duration::from_millis(800));
     } else {
         update_status(&app, |s| {
@@ -639,7 +639,7 @@ pub async fn refresh_public_ip(app: &AppHandle) {
                 s.home_geo = Some(geo.clone());
                 Ok(())
             }) {
-                eprintln!("cyberghost-vpn-gui: {e}");
+                eprintln!("cipherghost: {e}");
             }
         }
     }
@@ -807,7 +807,7 @@ fn handle_loss(app: &AppHandle, loss: Loss) {
     } else {
         "Your connection is not protected."
     };
-    notify(app, "CyberGhost VPN", &format!("{cause} {effect}"));
+    notify(app, "CipherGhost", &format!("{cause} {effect}"));
     if settings.auto_reconnect {
         start_reconnect(app, loss.target.or(settings.last_target));
     } else if !blocked {
@@ -850,7 +850,7 @@ fn start_reconnect(app: &AppHandle, target: Option<ConnectTarget>) {
             }
         }
         if !attempted && reconnect_wanted(&app, gen) {
-            notify(&app, "CyberGhost VPN", "Automatic reconnection stopped: there is no network connection.");
+            notify(&app, "CipherGhost", "Automatic reconnection stopped: there is no network connection.");
         }
     });
 }

@@ -1,8 +1,8 @@
 {
-  "name": "cyberghost-vpn-gui",
+  "name": "cipherghost",
   "private": true,
   "version": "1.0.0",
-  "description": "CyberGhost VPN for Linux - a desktop GUI for the CyberGhost CLI",
+  "description": "CipherGhost - A CyberGhost VPN client for Linux",
   "type": "module",
   "license": "MIT",
   "scripts": {

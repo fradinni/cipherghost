@@ -8,14 +8,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
-pub const HELPER_PATH: &str = "/usr/libexec/cyberghost-vpn-gui/cyberghost-vpn-helper";
-pub const POLICY_PATH: &str = "/usr/share/polkit-1/actions/org.cgvpn.gui.policy";
+pub const HELPER_PATH: &str = "/usr/libexec/cipherghost/cipherghost-helper";
+pub const POLICY_PATH: &str = "/usr/share/polkit-1/actions/io.github.fradinni.cipherghost.policy";
+pub const SETUP_SCRIPT: &str = "/usr/libexec/cipherghost/system-setup.sh";
 pub const CLI_DIR: &str = "/usr/local/cyberghost";
 pub const CLI_PATH: &str = "/usr/local/cyberghost/cyberghostvpn";
-pub const KS_MARKER: &str = "/run/cyberghost-vpn-gui/killswitch";
-pub const TUNNEL_FILE: &str = "/run/cyberghost-vpn-gui/tunnel";
+pub const KS_MARKER: &str = "/run/cipherghost/killswitch";
+pub const TUNNEL_FILE: &str = "/run/cipherghost/tunnel";
+/// Name of the WireGuard interface created by the CLI.
 pub const WG_IFACE: &str = "cyberghost";
-pub const APP_DIR_NAME: &str = "cyberghost-vpn-gui";
+pub const APP_DIR_NAME: &str = "cipherghost";
 
 fn lookup_user_name() -> Option<String> {
     let uid = unsafe { libc::getuid() };
@@ -48,25 +50,25 @@ pub fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(format!("/home/{}", user_name())))
 }
 
-/// The CyberGhost CLI always uses /home/<user>/.cyberghost.
+/// The CLI always uses /home/<user>/.cyberghost.
 pub fn cg_home() -> PathBuf {
     PathBuf::from(format!("/home/{}/.cyberghost", user_name()))
 }
 
-pub fn config_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
+/// $XDG_CONFIG_HOME, else ~/.config.
+pub fn config_base() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| home_dir().join(".config"));
-    base.join(APP_DIR_NAME)
+        .unwrap_or_else(|| home_dir().join(".config"))
+}
+
+pub fn config_dir() -> PathBuf {
+    config_base().join(APP_DIR_NAME)
 }
 
 pub fn autostart_file() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| home_dir().join(".config"));
-    base.join("autostart").join(format!("{APP_DIR_NAME}.desktop"))
+    config_base().join("autostart").join(format!("{APP_DIR_NAME}.desktop"))
 }
 
 /// Replaces `path` atomically with `data`: a new 0600 file in the same
@@ -102,10 +104,10 @@ fn is_payload(dir: &Path) -> bool {
 }
 
 /// Directory with the bundled CLI payload and system files
-/// (`<prefix>/lib/cyberghost-vpn-gui` next to `<prefix>/bin/<exe>`).
+/// (`<prefix>/lib/cipherghost` next to `<prefix>/bin/<exe>`).
 pub fn payload_dir() -> Option<PathBuf> {
     if cfg!(any(debug_assertions, test)) {
-        if let Some(dir) = std::env::var_os("CGVPN_PAYLOAD_DIR").map(PathBuf::from) {
+        if let Some(dir) = std::env::var_os("CIPHERGHOST_PAYLOAD_DIR").map(PathBuf::from) {
             if is_payload(&dir) {
                 return Some(dir);
             }
@@ -162,7 +164,7 @@ pub fn is_executable(p: &Path) -> bool {
     std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
 }
 
-/// Path of the CyberGhost CLI used for unprivileged listing commands.
+/// Path of the CLI used for unprivileged listing commands.
 pub fn cli_binary() -> Option<PathBuf> {
     let fixed = PathBuf::from(CLI_PATH);
     if is_executable(&fixed) {
@@ -178,7 +180,7 @@ mod tests {
 
     #[test]
     fn writes_private_files_atomically() {
-        let dir = std::env::temp_dir().join(format!("cgvpn-paths-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cipherghost-paths-test-{}", std::process::id()));
         let file = dir.join("sub/data.json");
         write_private(&file, b"one").unwrap();
         write_private(&file, b"two").unwrap();

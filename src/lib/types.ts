@@ -54,7 +54,7 @@ export interface Settings {
   startMinimized: boolean;
   closeToTray: boolean;
   notifications: boolean;
-  theme: "dark" | "light";
+  theme: "system" | "dark" | "light";
   systemTitlebar: boolean;
   wifiProtection: "off" | "connect";
   favorites: ConnectTarget[];
@@ -118,6 +118,17 @@ export interface Server {
   name: string;
   city: string;
   load: number;
+}
+
+export interface CityIndex {
+  protocol: string;
+  serverType: "traffic" | "torrent";
+  /** Unix time in seconds; 0 when the index was never built. */
+  updated: number;
+  complete: boolean;
+  countries: { code: string; cities: City[] }[];
+  /** A newer index is being built; it arrives with the "city-index" event. */
+  building: boolean;
 }
 
 export interface StreamingService {

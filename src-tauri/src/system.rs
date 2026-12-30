@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Version of the helper shipped with this build (from helper/Cargo.toml).
-const BUNDLED_HELPER_VERSION: &str = env!("CGVPN_HELPER_VERSION");
+const BUNDLED_HELPER_VERSION: &str = env!("CIPHERGHOST_HELPER_VERSION");
 
 fn read_trim(path: impl AsRef<Path>) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
@@ -101,7 +101,7 @@ pub fn environment() -> Environment {
 
     let mut missing = Vec::new();
     if !cli_installed {
-        missing.push("CyberGhost CLI engine".to_string());
+        missing.push("VPN engine (official CLI)".to_string());
     }
     if !helper_installed || !policy_installed {
         missing.push("Privileged helper".to_string());
@@ -150,7 +150,7 @@ impl Drop for Staging {
     fn drop(&mut self) {
         if let Err(e) = fs::remove_dir_all(&self.0) {
             if e.kind() != io::ErrorKind::NotFound {
-                eprintln!("cyberghost-vpn-gui: cannot remove {}: {e}", self.0.display());
+                eprintln!("cipherghost: cannot remove {}: {e}", self.0.display());
             }
         }
     }
@@ -171,7 +171,7 @@ fn make_staging() -> Result<Staging, String> {
     if !safe_parent(&base) {
         return Err(format!("Cannot prepare the setup files: {} is not a safe temporary directory.", base.display()));
     }
-    let template = base.join("cyberghost-vpn-gui-setup-XXXXXX");
+    let template = base.join("cipherghost-setup-XXXXXX");
     let template = CString::new(template.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let mut bytes = template.into_bytes_with_nul();
     let ptr = unsafe { libc::mkdtemp(bytes.as_mut_ptr().cast()) };
@@ -259,7 +259,7 @@ pub async fn run_setup(on_event: impl FnMut(HelperEvent) + Send) -> Result<Helpe
 
 /// Removes the components installed by the AppImage setup.
 pub async fn run_uninstall(on_event: impl FnMut(HelperEvent) + Send) -> Result<HelperOutcome, String> {
-    let script = Path::new("/usr/libexec/cyberghost-vpn-gui/system-setup.sh");
+    let script = Path::new(paths::SETUP_SCRIPT);
     if !script.exists() {
         return Err("Nothing to remove: the system components were installed by a package. Use your package manager.".into());
     }
@@ -293,7 +293,7 @@ pub fn autostart_exists() -> bool {
     fs::symlink_metadata(paths::autostart_file()).is_ok()
 }
 
-/// Writes or removes ~/.config/autostart/cyberghost-vpn-gui.desktop.
+/// Writes or removes ~/.config/autostart/cipherghost.desktop.
 pub fn set_autostart(enabled: bool) -> Result<(), String> {
     let file = paths::autostart_file();
     if !enabled {
@@ -308,7 +308,7 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
         .ok_or("cannot determine the application path")?;
     let quoted = desktop_exec_arg(&exec)?;
     let content = format!(
-        "[Desktop Entry]\nType=Application\nName=CyberGhost VPN\nComment=Start CyberGhost VPN at login\nExec={quoted} --autostart\nIcon=cyberghost-vpn-gui\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-KDE-autostart-after=panel\n"
+        "[Desktop Entry]\nType=Application\nName=CipherGhost\nComment=Start CipherGhost at login\nExec={quoted} --autostart\nIcon=cipherghost\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-KDE-autostart-after=panel\n"
     );
     paths::write_private(&file, content.as_bytes()).map_err(|e| format!("Cannot write {}: {e}", file.display()))
 }
@@ -319,9 +319,9 @@ fn tail(text: &str, lines: usize) -> String {
     all[start..].join("\n")
 }
 
-/// The log of the running CyberGhost OpenVPN, else the newest one written by the CLI.
+/// The log of the running OpenVPN of the CLI, else the newest one written by the CLI.
 fn log_file() -> Option<PathBuf> {
-    if let Some(log) = tunnel::cyberghost_openvpn().and_then(|p| p.log).filter(|p| p.is_file()) {
+    if let Some(log) = tunnel::cli_openvpn().and_then(|p| p.log).filter(|p| p.is_file()) {
         return Some(log);
     }
     let dir = PathBuf::from("/var/log/cyberghost").join(paths::user_name());
@@ -378,7 +378,7 @@ mod tests {
 
     #[test]
     fn quotes_desktop_exec_arguments() {
-        assert_eq!(desktop_exec_arg("/opt/CyberGhost VPN.AppImage").unwrap(), "\"/opt/CyberGhost VPN.AppImage\"");
+        assert_eq!(desktop_exec_arg("/opt/Cipher Ghost.AppImage").unwrap(), "\"/opt/Cipher Ghost.AppImage\"");
         assert_eq!(desktop_exec_arg(r#"/a"b"#).unwrap(), r#""/a\\"b""#);
         assert_eq!(desktop_exec_arg(r"/a\b").unwrap(), r#""/a\\\\b""#);
         assert_eq!(desktop_exec_arg("/a$b`c").unwrap(), r#""/a\\$b\\`c""#);

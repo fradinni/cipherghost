@@ -3,6 +3,7 @@ import { api, errorText, LINKS, on, type ProgressEvent } from "../lib/api";
 import { useStore } from "../lib/store";
 import { Banner, Spinner } from "./Common";
 import { Ghost, Icon } from "./Icons";
+import { APP_NAME, APP_TAGLINE } from "../lib/brand";
 
 type SetupResult = { kind: "success" | "warn" | "error"; text: string };
 
@@ -92,7 +93,7 @@ export function SetupScreen({ onContinue }: { onContinue: () => void }) {
   const items: { ok: boolean; label: string; detail: string }[] = [
     {
       ok: env.cliInstalled && !env.cliUpdateAvailable,
-      label: "CyberGhost CLI engine",
+      label: "VPN engine (official CLI)",
       detail: env.cliInstalled ? `installed ${env.cliVersion ?? ""}` : `bundled ${env.bundledCliVersion ?? ""} → /usr/local/cyberghost`,
     },
     {
@@ -111,7 +112,7 @@ export function SetupScreen({ onContinue }: { onContinue: () => void }) {
         <Ghost size={64} />
         <h1>One-time setup</h1>
         <p className="onboard-text">
-          CyberGhost VPN needs a few system components to create VPN tunnels. They are installed once, with your administrator password.
+          {APP_NAME} needs a few system components to create VPN tunnels. They are installed once, with your administrator password.
           {env.isAppimage ? " Everything except the distribution packages ships inside this AppImage." : ""}
         </p>
         <ul className="components">
@@ -131,7 +132,7 @@ export function SetupScreen({ onContinue }: { onContinue: () => void }) {
         )}
         {!env.payloadAvailable && (
           <Banner kind="warn">
-            This build does not contain the installation files. Install the CyberGhost CLI with the official installer, then restart.
+            This build does not contain the installation files. Install the official command line client with its own installer, then restart.
           </Banner>
         )}
         {env.pkexec && env.payloadAvailable && (
@@ -195,13 +196,10 @@ export function LoginScreen({ onRunSetup }: { onRunSetup: () => void }) {
     <div className="onboard login">
       <form className="onboard-card" onSubmit={submit}>
         <Ghost size={72} />
-        <div className="wordmark">
-          CyberGhost <span>VPN</span>
-        </div>
-        <h1>Log In</h1>
-        <p className="onboard-text">
-          Use the username and password of your CyberGhost account (you find them in your order confirmation email).
-        </p>
+        <div className="wordmark">{APP_NAME}</div>
+        <p className="wordmark-sub">{APP_TAGLINE}</p>
+        <h1>Sign in</h1>
+        <p className="onboard-text">Use your CyberGhost VPN username and password. You find them in your order confirmation email.</p>
         <label className="field">
           <Icon.User size={18} />
           <input
@@ -228,8 +226,8 @@ export function LoginScreen({ onRunSetup }: { onRunSetup: () => void }) {
             <Icon.Eye size={16} off={show} />
           </button>
         </label>
-        <button type="button" className="link yellow align-left" onClick={() => api.open(LINKS.forgot)}>
-          Oops, I forgot my password
+        <button type="button" className="link accent align-left" onClick={() => api.open(LINKS.forgot)}>
+          Forgot your password?
         </button>
         {error && <Banner kind="error">{error}</Banner>}
         {helperMissing && (
@@ -252,13 +250,13 @@ export function LoginScreen({ onRunSetup }: { onRunSetup: () => void }) {
               <Spinner size={16} /> {step ?? "Logging in"}…
             </>
           ) : (
-            "Log in"
+            "Sign in"
           )}
         </button>
         <p className="onboard-small">
-          Don't have a CyberGhost account?{" "}
-          <button type="button" className="link yellow" onClick={() => api.open(LINKS.signup)}>
-            Click here to create one.
+          No subscription yet?{" "}
+          <button type="button" className="link accent" onClick={() => api.open(LINKS.signup)}>
+            Get one
           </button>
         </p>
       </form>

@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "cyberghost-vpn-gui",
-  "mainBinaryName": "cyberghost-vpn-gui",
+  "productName": "cipherghost",
+  "mainBinaryName": "cipherghost",
   "version": "1.0.0",
-  "identifier": "org.cgvpn.gui",
+  "identifier": "io.github.fradinni.cipherghost",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -15,16 +15,16 @@
     "windows": [
       {
         "label": "main",
-        "title": "CyberGhost VPN",
+        "title": "CipherGhost",
         "width": 380,
         "height": 660,
         "minWidth": 380,
-        "minHeight": 600,
+        "minHeight": 560,
         "resizable": true,
         "decorations": false,
         "visible": false,
         "center": true,
-        "backgroundColor": "#1E2133"
+        "backgroundColor": "#0E1417"
       }
     ],
     "security": {
@@ -40,12 +40,12 @@
       "pacman"
     ],
     "category": "Utility",
-    "publisher": "CyberGhost VPN Linux GUI contributors",
-    "homepage": "https://github.com/fradinni/cyberghost-vpn-linux",
-    "copyright": "GUI: MIT License. The bundled CyberGhost CLI is proprietary software of CyberGhost S.R.L.",
+    "publisher": "CipherGhost contributors",
+    "homepage": "https://github.com/fradinni/cipherghost",
+    "copyright": "CipherGhost: MIT License. The bundled VPN command line client is proprietary software of CyberGhost S.R.L.",
     "license": "MIT AND LicenseRef-proprietary",
-    "shortDescription": "CyberGhost VPN desktop client for Linux",
-    "longDescription": "A desktop GUI for CyberGhost VPN on Linux. It wraps the official CyberGhost command line client (bundled) with a native-feeling interface: one-click connect, best location, country/city/server browser, streaming and torrenting servers, favorites, WireGuard and OpenVPN, kill switch, auto-connect, system tray and notifications.",
+    "shortDescription": "A CyberGhost VPN client for Linux",
+    "longDescription": "CipherGhost is an unofficial desktop VPN client for Linux. It requires a CyberGhost VPN subscription and bundles the official command line client, with a native-feeling interface: one-click connect, best location, country/city/server browser, streaming and torrenting servers, favorites, WireGuard and OpenVPN, kill switch, auto-connect, system tray and notifications.",
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",
@@ -65,14 +65,14 @@
           "openssl",
           "iproute2"
         ],
-        "desktopTemplate": "../packaging/cyberghost-vpn-gui.desktop",
+        "desktopTemplate": "../packaging/io.github.fradinni.cipherghost.desktop",
         "files": {
-          "/usr/lib/cyberghost-vpn-gui": "../build/payload",
-          "/usr/libexec/cyberghost-vpn-gui/cyberghost-vpn-helper": "../build/payload/system/cyberghost-vpn-helper",
-          "/usr/share/polkit-1/actions/org.cgvpn.gui.policy": "../system/org.cgvpn.gui.policy",
-          "/usr/share/metainfo/org.cgvpn.gui.metainfo.xml": "../packaging/org.cgvpn.gui.metainfo.xml",
-          "/usr/share/icons/hicolor/scalable/apps/cyberghost-vpn-gui.svg": "icons/icon.svg",
-          "/usr/share/doc/cyberghost-vpn-gui/copyright": "../packaging/copyright"
+          "/usr/lib/cipherghost": "../build/payload",
+          "/usr/libexec/cipherghost/cipherghost-helper": "../build/payload/system/cipherghost-helper",
+          "/usr/share/polkit-1/actions/io.github.fradinni.cipherghost.policy": "../system/io.github.fradinni.cipherghost.policy",
+          "/usr/share/metainfo/io.github.fradinni.cipherghost.metainfo.xml": "../packaging/io.github.fradinni.cipherghost.metainfo.xml",
+          "/usr/share/icons/hicolor/scalable/apps/cipherghost.svg": "icons/icon.svg",
+          "/usr/share/doc/cipherghost/copyright": "../packaging/copyright"
         },
         "postInstallScript": "../packaging/deb/postinst",
         "preRemoveScript": "../packaging/deb/prerm"
@@ -87,21 +87,21 @@
           "openssl",
           "iproute"
         ],
-        "desktopTemplate": "../packaging/cyberghost-vpn-gui.desktop",
+        "desktopTemplate": "../packaging/io.github.fradinni.cipherghost.desktop",
         "files": {
-          "/usr/lib/cyberghost-vpn-gui": "../build/payload",
-          "/usr/libexec/cyberghost-vpn-gui/cyberghost-vpn-helper": "../build/payload/system/cyberghost-vpn-helper",
-          "/usr/share/polkit-1/actions/org.cgvpn.gui.policy": "../system/org.cgvpn.gui.policy",
-          "/usr/share/metainfo/org.cgvpn.gui.metainfo.xml": "../packaging/org.cgvpn.gui.metainfo.xml",
-          "/usr/share/icons/hicolor/scalable/apps/cyberghost-vpn-gui.svg": "icons/icon.svg",
-          "/usr/share/licenses/cyberghost-vpn-gui/LICENSE": "../packaging/copyright"
+          "/usr/lib/cipherghost": "../build/payload",
+          "/usr/libexec/cipherghost/cipherghost-helper": "../build/payload/system/cipherghost-helper",
+          "/usr/share/polkit-1/actions/io.github.fradinni.cipherghost.policy": "../system/io.github.fradinni.cipherghost.policy",
+          "/usr/share/metainfo/io.github.fradinni.cipherghost.metainfo.xml": "../packaging/io.github.fradinni.cipherghost.metainfo.xml",
+          "/usr/share/icons/hicolor/scalable/apps/cipherghost.svg": "icons/icon.svg",
+          "/usr/share/licenses/cipherghost/LICENSE": "../packaging/copyright"
         },
         "postInstallScript": "../packaging/rpm/post",
         "preRemoveScript": "../packaging/rpm/preun",
         "postRemoveScript": "../packaging/rpm/postun"
       },
       "pacman": {
-        "pkgname": "cyberghost-vpn-gui",
+        "pkgname": "cipherghost",
         "depends": [
           "openvpn",
           "wireguard-tools",
@@ -110,24 +110,24 @@
           "openssl",
           "iproute2"
         ],
-        "desktopTemplate": "../packaging/cyberghost-vpn-gui.desktop",
+        "desktopTemplate": "../packaging/io.github.fradinni.cipherghost.desktop",
         "files": {
-          "/usr/lib/cyberghost-vpn-gui": "../build/payload",
-          "/usr/libexec/cyberghost-vpn-gui/cyberghost-vpn-helper": "../build/payload/system/cyberghost-vpn-helper",
-          "/usr/share/polkit-1/actions/org.cgvpn.gui.policy": "../system/org.cgvpn.gui.policy",
-          "/usr/share/metainfo/org.cgvpn.gui.metainfo.xml": "../packaging/org.cgvpn.gui.metainfo.xml",
-          "/usr/share/icons/hicolor/scalable/apps/cyberghost-vpn-gui.svg": "icons/icon.svg",
-          "/usr/share/licenses/cyberghost-vpn-gui/LICENSE": "../packaging/copyright"
+          "/usr/lib/cipherghost": "../build/payload",
+          "/usr/libexec/cipherghost/cipherghost-helper": "../build/payload/system/cipherghost-helper",
+          "/usr/share/polkit-1/actions/io.github.fradinni.cipherghost.policy": "../system/io.github.fradinni.cipherghost.policy",
+          "/usr/share/metainfo/io.github.fradinni.cipherghost.metainfo.xml": "../packaging/io.github.fradinni.cipherghost.metainfo.xml",
+          "/usr/share/icons/hicolor/scalable/apps/cipherghost.svg": "icons/icon.svg",
+          "/usr/share/licenses/cipherghost/LICENSE": "../packaging/copyright"
         },
-        "install": "../packaging/arch/cyberghost-vpn-gui.install"
+        "install": "../packaging/arch/cipherghost.install"
       },
       "appimage": {
         "bundleMediaFramework": false,
         "files": {
-          "/usr/share/cyberghost-vpn-gui/payload.tar": "../build/payload.tar",
-          "/usr/share/cyberghost-vpn-gui/cli-version": "../build/cli-version",
-          "/usr/share/metainfo/org.cgvpn.gui.metainfo.xml": "../packaging/org.cgvpn.gui.metainfo.xml",
-          "/usr/share/icons/hicolor/scalable/apps/cyberghost-vpn-gui.svg": "icons/icon.svg"
+          "/usr/share/cipherghost/payload.tar": "../build/payload.tar",
+          "/usr/share/cipherghost/cli-version": "../build/cli-version",
+          "/usr/share/metainfo/io.github.fradinni.cipherghost.metainfo.xml": "../packaging/io.github.fradinni.cipherghost.metainfo.xml",
+          "/usr/share/icons/hicolor/scalable/apps/cipherghost.svg": "icons/icon.svg"
         }
       }
     }

@@ -5,6 +5,7 @@ import type {
   AccountInfo,
   Bootstrap,
   City,
+  CityIndex,
   ConnectTarget,
   Country,
   Environment,
@@ -30,6 +31,7 @@ export const api = {
     invoke<City[]>("list_cities", { serverType, countryCode, service: service ?? null }),
   servers: (serverType: ServerType, countryCode: string, city: string, service?: string | null) =>
     invoke<Server[]>("list_servers", { serverType, countryCode, city, service: service ?? null }),
+  cityIndex: (serverType: "traffic" | "torrent") => invoke<CityIndex>("city_index", { serverType }),
   refreshLists: () => invoke<void>("refresh_lists"),
   connect: (target?: ConnectTarget | null) => invoke<VpnStatus>("connect", { target: target ?? null }),
   disconnect: () => invoke<VpnStatus>("disconnect"),

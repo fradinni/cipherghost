@@ -39,7 +39,7 @@ pub fn account_info() -> AccountInfo {
         Ok(t) => t,
         Err(e) => {
             if e.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("cyberghost-vpn-gui: cannot read {}: {e}", path.display());
+                eprintln!("cipherghost: cannot read {}: {e}", path.display());
             }
             return AccountInfo::default();
         }
@@ -94,7 +94,7 @@ pub fn logout() -> Result<(), String> {
         Err(e) => return Err(format!("Cannot read {}: {e}", path.display())),
     }
     match fs::remove_file(home.join("token")) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Cannot remove the CyberGhost token: {e}")),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Cannot remove the VPN account token: {e}")),
         _ => Ok(()),
     }
 }

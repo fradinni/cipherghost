@@ -7,7 +7,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { distanceTo, homePoint } from "./format";
-import type { AccountInfo, City, ConnectTarget, Country, Environment, ProgressEvent, Server, Settings, StreamingService, VpnStatus } from "./types";
+import type { AccountInfo, City, CityIndex, ConnectTarget, Country, Environment, ProgressEvent, Server, Settings, StreamingService, VpnStatus } from "./types";
 
 const COUNTRIES: Country[] = [
   ["AE", "United Arab Emirates"], ["AR", "Argentina"], ["AT", "Austria"], ["AU", "Australia"], ["BE", "Belgium"],
@@ -56,7 +56,7 @@ const settings: Settings = {
   startMinimized: false,
   closeToTray: true,
   notifications: true,
-  theme: (params.get("theme") as "dark" | "light") || "dark",
+  theme: (params.get("theme") as Settings["theme"]) || "system",
   systemTitlebar: false,
   wifiProtection: "off",
   favorites: [
@@ -121,7 +121,7 @@ function environment(): Environment {
     homeOk: true,
     distro: "Fedora Linux 45 (KDE Plasma Desktop Edition)",
     needsSetup: !installed,
-    missing: installed ? [] : ["CyberGhost CLI engine", "Privileged helper", "WireGuard tools"],
+    missing: installed ? [] : ["VPN engine (official CLI)", "Privileged helper", "WireGuard tools"],
   };
 }
 
@@ -152,8 +152,12 @@ function nearestCountry(): Country {
 }
 
 function citiesOf(code: string): City[] {
-  return CITIES[code] ?? [{ name: "Capital", instances: 12, load: 22 }];
+  const n = code.charCodeAt(0) + code.charCodeAt(1);
+  return CITIES[code] ?? [{ name: `${code} City`, instances: 8 + (n % 40), load: 12 + ((n * 7) % 70) }];
 }
+
+const cityIndexes: Partial<Record<"traffic" | "torrent", CityIndex>> = {};
+const indexing = new Set<string>();
 
 /** Same rules as the backend: "best" becomes the nearest country, a country gets its least loaded city. */
 function resolve(target: ConnectTarget): ConnectTarget {
@@ -292,14 +296,14 @@ export function installMock() {
         case "run_system_setup":
           await systemTask([
             ["Installing the distribution packages", "dnf install -y openvpn wireguard-tools nftables"],
-            ["Installing the CyberGhost CLI", "installed /usr/local/cyberghost (1.6.0)"],
-            ["Installing the privileged helper", "installed /usr/libexec/cyberghost-vpn-gui/cyberghost-vpn-helper"],
+            ["Installing the VPN engine", "installed /usr/local/cyberghost (1.6.0)"],
+            ["Installing the privileged helper", "installed /usr/libexec/cipherghost/cipherghost-helper"],
           ]);
           installed = true;
           return { ok: true, message: null, log: [] };
         case "run_system_uninstall":
           if (status.phase !== "disconnected") await disconnect();
-          await systemTask([["Removing the privileged helper and polkit policy", "removed /usr/libexec/cyberghost-vpn-gui"]]);
+          await systemTask([["Removing the privileged helper and polkit policy", "removed /usr/libexec/cipherghost"]]);
           installed = false;
           return { ok: true, message: null, log: [] };
         case "list_countries":
@@ -315,6 +319,29 @@ export function installMock() {
           await sleep(300);
           const city = String(a.city).toLowerCase().replace(/\s/g, "");
           return Array.from({ length: 12 }, (_, i): Server => ({ name: `${city}-s404-i${String(i + 1).padStart(2, "0")}`, city: String(a.city), load: 15 + ((i * 17) % 60) }));
+        }
+        case "city_index": {
+          // Like the backend: answer with the last index and build a new one in the background.
+          const serverType = a.serverType === "torrent" ? "torrent" : "traffic";
+          const built = cityIndexes[serverType];
+          if (!built && !indexing.has(serverType)) {
+            indexing.add(serverType);
+            sleep(2500).then(() => {
+              indexing.delete(serverType);
+              cityIndexes[serverType] = {
+                protocol: "wireguard",
+                serverType,
+                updated: Math.floor(Date.now() / 1000),
+                complete: true,
+                countries: COUNTRIES.map((c) => ({ code: c.code, cities: citiesOf(c.code) })),
+                building: false,
+              };
+              emit("city-index", clone(cityIndexes[serverType]));
+            });
+          }
+          return (
+            built ?? { protocol: "wireguard", serverType, updated: 0, complete: false, countries: [], building: indexing.has(serverType) }
+          );
         }
         case "refresh_lists":
           return null;

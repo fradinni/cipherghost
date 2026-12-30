@@ -19,6 +19,6 @@ fn helper_version() -> Option<String> {
 fn main() {
     println!("cargo:rerun-if-changed=../helper/Cargo.toml");
     let version = helper_version().unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
-    println!("cargo:rustc-env=CGVPN_HELPER_VERSION={version}");
+    println!("cargo:rustc-env=CIPHERGHOST_HELPER_VERSION={version}");
     tauri_build::build()
 }

@@ -12,7 +12,7 @@ mod vpn;
 mod wifi;
 
 use helper::HelperEvent;
-use models::{AccountInfo, City, ConnectTarget, Country, Environment, Phase, Server, StreamingService, VpnStatus};
+use models::{AccountInfo, City, CityIndex, ConnectTarget, Country, Environment, Phase, Server, StreamingService, VpnStatus};
 use serde::Serialize;
 use settings::Settings;
 use std::sync::atomic::Ordering;
@@ -21,7 +21,7 @@ use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow, Wind
 use vpn::AppState;
 
 const COMPACT: (f64, f64) = (380.0, 660.0);
-const EXPANDED: (f64, f64) = (1140.0, 680.0);
+const EXPANDED: (f64, f64) = (1040.0, 700.0);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -131,7 +131,7 @@ async fn login(app: AppHandle, username: String, password: String) -> Result<Acc
         if info.logged_in {
             return Ok(info);
         }
-        return Err("The login succeeded but the CyberGhost configuration is incomplete.".into());
+        return Err("The login succeeded but the VPN account configuration is incomplete.".into());
     }
     Err(outcome.message.unwrap_or_else(|| "Login failed.".into()))
 }
@@ -192,6 +192,39 @@ async fn list_servers(
     state.cli.servers(&protocol, &server_type, &country_code, &city, service.as_deref()).await
 }
 
+/// The last city index; a stale one is rebuilt in the background and sent
+/// with the `city-index` event when it is ready.
+#[tauri::command]
+async fn city_index(app: AppHandle, server_type: String) -> Result<CityIndex, String> {
+    let state = app.state::<AppState>();
+    let protocol = protocol_of(&state);
+    let server_type = if server_type == "torrent" { "torrent" } else { "traffic" }.to_string();
+    let mut index = state.cli.city_index(&protocol, &server_type);
+    if state.cli.index_stale(&index) && state.cli.start_indexing(&protocol, &server_type) {
+        let app = app.clone();
+        let (protocol, server_type) = (protocol.clone(), server_type.clone());
+        tauri::async_runtime::spawn(async move {
+            let state = app.state::<AppState>();
+            // The CLI rewrites its token file on every call: stay out of the way of a connection.
+            let busy = || matches!(state.status().phase, Phase::Connecting | Phase::Disconnecting);
+            let partial = |index: &CityIndex| {
+                let _ = app.emit("city-index", index);
+            };
+            match state.cli.build_city_index(&protocol, &server_type, busy, partial).await {
+                Ok(index) => {
+                    let _ = app.emit("city-index", &index);
+                }
+                Err(e) => {
+                    eprintln!("cipherghost: city index: {e}");
+                    let _ = app.emit("city-index", &state.cli.city_index(&protocol, &server_type));
+                }
+            }
+        });
+    }
+    index.building = state.cli.is_indexing(&protocol, &server_type);
+    Ok(index)
+}
+
 #[tauri::command]
 fn refresh_lists(state: State<'_, AppState>) {
     state.cli.clear_cache();
@@ -248,7 +281,7 @@ async fn update_settings(app: AppHandle, patch: serde_json::Value) -> Result<Set
             if autostart_changed {
                 let enabled = before.launch_at_startup;
                 if let Err(undo) = blocking(move || system::set_autostart(enabled)).await? {
-                    eprintln!("cyberghost-vpn-gui: {undo}");
+                    eprintln!("cipherghost: {undo}");
                 }
             }
             return Err(e);
@@ -266,18 +299,13 @@ async fn update_settings(app: AppHandle, patch: serde_json::Value) -> Result<Set
     Ok(after)
 }
 
+// The layout adapts to the width: the mode only picks the size the window opens with.
 fn apply_window_mode(w: &WebviewWindow, expanded: bool) {
     let (width, height) = if expanded { EXPANDED } else { COMPACT };
     let _ = w.set_resizable(true);
     let _ = w.set_max_size(None::<LogicalSize<f64>>);
-    let _ = w.set_min_size(None::<LogicalSize<f64>>);
+    let _ = w.set_min_size(Some(LogicalSize::new(COMPACT.0, 560.0)));
     let _ = w.set_size(LogicalSize::new(width, height));
-    if expanded {
-        let _ = w.set_min_size(Some(LogicalSize::new(980.0, 600.0)));
-    } else {
-        let _ = w.set_min_size(Some(LogicalSize::new(width, 600.0)));
-        let _ = w.set_max_size(Some(LogicalSize::new(width, 2000.0)));
-    }
 }
 
 #[tauri::command]
@@ -361,6 +389,7 @@ pub fn run() {
             list_streaming_services,
             list_cities,
             list_servers,
+            city_index,
             refresh_lists,
             connect,
             disconnect,
@@ -393,7 +422,7 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             if let Err(e) = tray::create(&handle) {
-                eprintln!("cyberghost-vpn-gui: system tray unavailable: {e}");
+                eprintln!("cipherghost: system tray unavailable: {e}");
             }
             let state = app.state::<AppState>();
             let tray = state.tray_available.load(Ordering::SeqCst);
@@ -421,7 +450,7 @@ pub fn run() {
                     .map(|_| ())
                 };
                 if let Err(e) = result {
-                    eprintln!("cyberghost-vpn-gui: {e}");
+                    eprintln!("cipherghost: {e}");
                 }
             }
             vpn::start_monitor(handle.clone());
@@ -431,5 +460,5 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while running CyberGhost VPN");
+        .expect("error while running CipherGhost");
 }

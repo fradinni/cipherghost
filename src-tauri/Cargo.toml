@@ -1,18 +1,18 @@
 [package]
-name = "cyberghost-vpn-gui"
+name = "cipherghost"
 version = "1.0.0"
-description = "CyberGhost VPN for Linux - desktop GUI for the CyberGhost CLI"
-authors = ["CyberGhost VPN Linux GUI contributors"]
+description = "CipherGhost - A CyberGhost VPN client for Linux"
+authors = ["CipherGhost contributors"]
 license = "MIT"
 edition = "2021"
 rust-version = "1.92"
 
 [lib]
-name = "cyberghost_vpn_gui_lib"
+name = "cipherghost_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
-name = "cyberghost-vpn-gui"
+name = "cipherghost"
 path = "src/main.rs"
 
 [build-dependencies]

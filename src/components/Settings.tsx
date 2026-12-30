@@ -5,16 +5,17 @@ import type { Settings } from "../lib/types";
 import { Banner, FieldLabel, Modal, Spinner, Toggle } from "./Common";
 import { Icon } from "./Icons";
 import { SetupRunner } from "./Setup";
+import { APP_NAME, APP_TAGLINE } from "../lib/brand";
 
 export type SettingsSection = "general" | "vpn" | "privacy" | "rules" | "account" | "help";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: keyof typeof Icon }[] = [
   { id: "general", label: "General", icon: "Gear" },
-  { id: "vpn", label: "CyberGhost VPN", icon: "Network" },
+  { id: "vpn", label: "Connection", icon: "Network" },
   { id: "privacy", label: "Privacy", icon: "Shield" },
-  { id: "rules", label: "Smart rules", icon: "Wand" },
-  { id: "account", label: "My Account", icon: "User" },
-  { id: "help", label: "Help & About", icon: "Help" },
+  { id: "rules", label: "Automation", icon: "Wand" },
+  { id: "account", label: "Account", icon: "User" },
+  { id: "help", label: "About", icon: "Help" },
 ];
 
 /** A setting with its title and description; the control inside is labelled by them. */
@@ -185,7 +186,7 @@ function General({ s, set }: { s: Settings; set: (p: Partial<Settings>) => void 
   return (
     <>
       <h3 className="settings-group">App launch</h3>
-      <Row title="Launch CyberGhost VPN at login" description="Start the app automatically when you log in to your desktop.">
+      <Row title={`Launch ${APP_NAME} at login`} description="Start the app automatically when you log in to your desktop.">
         <Toggle checked={s.launchAtStartup} onChange={(v) => set({ launchAtStartup: v })} />
       </Row>
       <Row title="Start minimized" description="When launched at login, start in the system tray without opening the window.">
@@ -203,17 +204,18 @@ function General({ s, set }: { s: Settings; set: (p: Partial<Settings>) => void 
         />
       </Row>
       <h3 className="settings-group">Appearance</h3>
-      <Row title="Theme" description="Go bright or join the dark side.">
+      <Row title="Theme" description="Follow your desktop, or always use the same theme.">
         <Segmented
           value={s.theme}
           options={[
+            { value: "system", label: "System" },
             { value: "dark", label: "Dark" },
             { value: "light", label: "Light" },
           ]}
           onChange={(v) => set({ theme: v })}
         />
       </Row>
-      <Row title="Use the system title bar" description="Show your desktop's window decorations instead of the CyberGhost title bar.">
+      <Row title="Use the system title bar" description="Let your desktop draw the window title bar and buttons.">
         <Toggle checked={s.systemTitlebar} onChange={(v) => set({ systemTitlebar: v })} />
       </Row>
       <h3 className="settings-group">Notifications</h3>
@@ -257,7 +259,7 @@ function Vpn({ s, set }: { s: Settings; set: (p: Partial<Settings>) => void }) {
       <Row title="Disable IPv6 connections while connected" description="Prevents IPv6 traffic from bypassing the tunnel.">
         <AlwaysOn />
       </Row>
-      <Row title="Use CyberGhost DNS servers" description="DNS requests go through the tunnel (systemd-resolved or resolv.conf).">
+      <Row title="Use the VPN's DNS servers" description="DNS requests go through the tunnel (systemd-resolved or resolv.conf).">
         <AlwaysOn />
       </Row>
     </>
@@ -299,8 +301,8 @@ function Privacy({ s, set, env }: { s: Settings; set: (p: Partial<Settings>) => 
 function Rules({ s, set }: { s: Settings; set: (p: Partial<Settings>) => void }) {
   return (
     <>
-      <h3 className="settings-group">CyberGhost launch rules</h3>
-      <Row title="Connect on launch" description="Automatically connect the VPN when CyberGhost VPN starts.">
+      <h3 className="settings-group">When the app starts</h3>
+      <Row title="Connect on launch" description={`Connect the VPN as soon as ${APP_NAME} starts.`}>
         <Toggle checked={s.autoConnect} onChange={(v) => set({ autoConnect: v })} />
       </Row>
       <Row title="Connect to">
@@ -360,15 +362,15 @@ function Account() {
   };
   return (
     <>
-      <h3 className="settings-group">My Account</h3>
+      <h3 className="settings-group">VPN account</h3>
       <Row title="Username">
         <span className="value">{a?.username ?? "—"}</span>
       </Row>
-      <Row title="Device name" description="The name this computer is registered with in your CyberGhost account.">
+      <Row title="Device name" description="The name this computer is registered with in your VPN account.">
         <span className="value">{a?.deviceName ?? "—"}</span>
       </Row>
       <div className="button-row">
-        <button className="btn ghost" onClick={() => api.open(LINKS.account)}>
+        <button className="btn outline" onClick={() => api.open(LINKS.account)}>
           <Icon.External size={16} /> Manage account
         </button>
         <button className="btn danger" onClick={() => setConfirm(true)} disabled={busy}>
@@ -381,7 +383,7 @@ function Account() {
           onClose={busy ? undefined : close}
           actions={
             <>
-              <button className="btn ghost" onClick={close} disabled={busy}>
+              <button className="btn outline" onClick={close} disabled={busy}>
                 Cancel
               </button>
               <button className="btn danger" disabled={busy} onClick={logout}>
@@ -467,11 +469,11 @@ function Help() {
   return (
     <>
       <h3 className="settings-group">About</h3>
-      <Row title="CyberGhost VPN for Linux" description="Unofficial desktop GUI for the official CyberGhost VPN Linux CLI.">
+      <Row title={APP_NAME} description={`${APP_TAGLINE}. An independent app built on the official command line client.`}>
         <span className="value">v{env?.appVersion}</span>
       </Row>
       <Row
-        title="CyberGhost CLI engine"
+        title="VPN engine (official CLI)"
         description={env?.cliUpdateAvailable ? `A newer bundled engine (${env.bundledCliVersion}) can be installed.` : "Bundled with this application."}
       >
         <span className="value">{env?.cliVersion ?? (env?.cliInstalled ? "installed" : "not installed")}</span>
@@ -479,7 +481,7 @@ function Help() {
 
       <h3 className="settings-group">System components</h3>
       <ul className="components">
-        <ComponentItem ok={!!env?.cliInstalled} label="CyberGhost CLI engine" detail={env?.cliVersion} />
+        <ComponentItem ok={!!env?.cliInstalled} label="VPN engine (official CLI)" detail={env?.cliVersion} />
         <ComponentItem
           ok={!!env?.helperInstalled && !!env?.policyInstalled && !env?.helperOutdated}
           label="Privileged helper & polkit policy"
@@ -491,14 +493,14 @@ function Help() {
         <ComponentItem ok={!!env?.pkexec} label="polkit (pkexec)" />
       </ul>
       {!env?.homeOk && (
-        <Banner kind="warn">The CyberGhost CLI requires your home directory to be /home/{store.user}.</Banner>
+        <Banner kind="warn">The VPN engine requires your home directory to be /home/{store.user}.</Banner>
       )}
       <div className="button-row">
-        <button className="btn ghost" onClick={() => setSetupOpen(true)} disabled={!env?.payloadAvailable}>
+        <button className="btn outline" onClick={() => setSetupOpen(true)} disabled={!env?.payloadAvailable}>
           <Icon.Refresh size={16} /> {env?.needsSetup || env?.cliUpdateAvailable ? "Install components" : "Repair installation"}
         </button>
         {env?.isAppimage && env.helperInstalled && (
-          <button className="btn ghost" disabled={removing} onClick={() => setRemoveAsk(true)}>
+          <button className="btn outline" disabled={removing} onClick={() => setRemoveAsk(true)}>
             Remove system components
           </button>
         )}
@@ -508,7 +510,7 @@ function Help() {
           title="System setup"
           onClose={setupRunning ? undefined : () => setSetupOpen(false)}
           actions={
-            <button className="btn ghost" onClick={() => setSetupOpen(false)} disabled={setupRunning}>
+            <button className="btn outline" onClick={() => setSetupOpen(false)} disabled={setupRunning}>
               Close
             </button>
           }
@@ -530,7 +532,7 @@ function Help() {
           actions={
             <>
               <button
-                className="btn ghost"
+                className="btn outline"
                 disabled={removing}
                 onClick={() => {
                   setRemoveAsk(false);
@@ -545,7 +547,7 @@ function Help() {
             </>
           }
         >
-          This removes the privileged helper, the polkit policy and the CyberGhost CLI engine installed by this app. The VPN will be
+          This removes the privileged helper, the polkit policy and the VPN engine installed by this app. The VPN will be
           disconnected and the kill switch turned off. You need your administrator password. Distribution packages such as OpenVPN stay
           installed.
           {removeError && <Banner kind="error">{removeError}</Banner>}
@@ -554,20 +556,20 @@ function Help() {
 
       <h3 className="settings-group">Support</h3>
       <div className="button-row">
-        <button className="btn ghost" onClick={() => api.open(LINKS.support)}>
+        <button className="btn outline" onClick={() => api.open(LINKS.support)}>
           <Icon.External size={16} /> Knowledge base
         </button>
-        <button className="btn ghost" onClick={showLogs}>
+        <button className="btn outline" onClick={showLogs}>
           <Icon.Terminal size={16} /> Show logs
         </button>
       </div>
       {log != null && (
         <div className="log-view">
           <div className="log-tools">
-            <button className="btn small ghost" onClick={copyLog}>
+            <button className="btn small outline" onClick={copyLog}>
               <Icon.Copy size={14} /> Copy
             </button>
-            <button className="btn small ghost" onClick={() => setLog(null)}>
+            <button className="btn small outline" onClick={() => setLog(null)}>
               Hide
             </button>
           </div>
@@ -575,8 +577,7 @@ function Help() {
         </div>
       )}
       <p className="settings-note">
-        CyberGhost is a trademark of its owner. This application is an independent interface for the CyberGhost Linux command line client
-        and is not affiliated with CyberGhost S.R.L.
+        CyberGhost is a trademark of its owner. {APP_NAME} is an independent app and is not affiliated with it.
       </p>
     </>
   );
@@ -590,7 +591,6 @@ export function SettingsView({ section, onSection, wide }: { section: SettingsSe
   return (
     <section className={`settings ${wide ? "wide" : "narrow"}`}>
       <nav className="settings-nav" aria-label="Settings sections">
-        {wide && <h2>Settings</h2>}
         {SECTIONS.map((x) => {
           const I = Icon[x.icon] as (p: { size?: number }) => ReturnType<typeof Icon.Gear>;
           return (
@@ -599,7 +599,6 @@ export function SettingsView({ section, onSection, wide }: { section: SettingsSe
               className={section === x.id ? "active" : ""}
               onClick={() => onSection(x.id)}
               title={x.label}
-              aria-label={wide ? undefined : x.label}
               aria-current={section === x.id ? "page" : undefined}
             >
               <I size={18} />

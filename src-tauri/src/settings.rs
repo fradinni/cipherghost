@@ -1,4 +1,4 @@
-//! Persistent GUI settings (~/.config/cyberghost-vpn-gui/settings.json).
+//! Persistent GUI settings (~/.config/cipherghost/settings.json).
 
 use crate::models::{ConnectTarget, GeoInfo};
 use crate::paths;
@@ -58,7 +58,7 @@ impl Default for Settings {
             start_minimized: false,
             close_to_tray: true,
             notifications: true,
-            theme: "dark".into(),
+            theme: "system".into(),
             system_titlebar: false,
             wifi_protection: "off".into(),
             favorites: default_favorites(),
@@ -134,7 +134,7 @@ fn load_file<T: DeserializeOwned + Serialize + Default>(path: &Path, valid: impl
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Err(e) => {
-            eprintln!("cyberghost-vpn-gui: cannot read {}: {e}", path.display());
+            eprintln!("cipherghost: cannot read {}: {e}", path.display());
             return None;
         }
     };
@@ -142,12 +142,12 @@ fn load_file<T: DeserializeOwned + Serialize + Default>(path: &Path, valid: impl
     if repaired {
         let bad = path.with_extension("json.bad");
         eprintln!(
-            "cyberghost-vpn-gui: {} is damaged; recovered the readable settings (original kept as {})",
+            "cipherghost: {} is damaged; recovered the readable settings (original kept as {})",
             path.display(),
             bad.display()
         );
         if let Err(e) = fs::copy(path, &bad) {
-            eprintln!("cyberghost-vpn-gui: cannot back up {}: {e}", path.display());
+            eprintln!("cipherghost: cannot back up {}: {e}", path.display());
         }
     }
     Some(value)
@@ -175,7 +175,7 @@ impl Settings {
         one_of("protocol", &self.protocol, &["auto", "wireguard", "openvpn"])?;
         one_of("transport", &self.transport, &["udp", "tcp"])?;
         one_of("autoConnectTarget", &self.auto_connect_target, &["best", "last", "selected"])?;
-        one_of("theme", &self.theme, &["dark", "light"])?;
+        one_of("theme", &self.theme, &["system", "dark", "light"])?;
         one_of("wifiProtection", &self.wifi_protection, &["off", "connect"])?;
         if self.auto_connect_delay > MAX_AUTO_CONNECT_DELAY {
             return Err(format!("autoConnectDelay must be at most {MAX_AUTO_CONNECT_DELAY} seconds."));
@@ -261,7 +261,7 @@ impl Session {
     pub fn clear() {
         if let Err(e) = fs::remove_file(Self::path()) {
             if e.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("cyberghost-vpn-gui: cannot remove the session file: {e}");
+                eprintln!("cipherghost: cannot remove the session file: {e}");
             }
         }
     }

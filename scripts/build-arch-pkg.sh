@@ -37,5 +37,5 @@ cp "$SRC"/PKGBUILD "$SRC"/*.install "$SRC"/*.tar.gz "$WORK"/
 pkg=$(find "$WORK" -maxdepth 1 -name '*.pkg.tar.zst' | sort -V | tail -n1)
 [ -n "$pkg" ] || { echo "makepkg produced no package" >&2; exit 1; }
 mkdir -p release
-cp -f "$pkg" "release/cyberghost-vpn-gui-${VERSION}-1-x86_64.pkg.tar.zst"
-echo "  cyberghost-vpn-gui-${VERSION}-1-x86_64.pkg.tar.zst"
+cp -f "$pkg" "release/cipherghost-${VERSION}-1-x86_64.pkg.tar.zst"
+echo "  cipherghost-${VERSION}-1-x86_64.pkg.tar.zst"

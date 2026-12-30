@@ -1,11 +1,11 @@
 #!/bin/bash
 #
-# CyberGhost VPN for Linux - universal installer.
+# CipherGhost - A CyberGhost VPN client for Linux - universal installer.
 #
 # Installs the package that matches this distribution (deb, rpm or pacman).
 # On other distributions it installs the AppImage system-wide and runs its
 # system setup. The package manager pulls in OpenVPN, WireGuard tools and
-# nftables; the bundled CyberGhost CLI is installed to /usr/local/cyberghost.
+# nftables; the bundled official CLI is installed to /usr/local/cyberghost.
 #
 #   sudo ./install.sh              install
 #   sudo ./install.sh --appimage   force the AppImage installation
@@ -14,8 +14,9 @@ set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SELF="$DIR/$(basename "${BASH_SOURCE[0]}")"
-APP=cyberghost-vpn-gui
+APP=cipherghost
 OPT=/opt/$APP
+IMAGE=CipherGhost.AppImage
 ICONS=/usr/share/icons/hicolor
 tmp=""
 
@@ -41,7 +42,7 @@ if [ "$(id -u)" -ne 0 ]; then
 	die "please run this installer as root"
 fi
 
-[ "$(uname -m)" = "x86_64" ] || die "only x86_64 is supported (the CyberGhost CLI is x86_64 only)"
+[ "$(uname -m)" = "x86_64" ] || die "only x86_64 is supported (the official CLI is x86_64 only)"
 
 trap '[ -z "$tmp" ] || rm -rf "$tmp"' EXIT
 
@@ -108,14 +109,14 @@ refresh_caches() {
 
 install_appimage() {
 	local image root icon size payload
-	image=$(pkg 'CyberGhost_VPN-*.AppImage')
+	image=$(pkg 'CipherGhost-*.AppImage')
 	[ -n "$image" ] || die "AppImage not found next to the installer"
 	say "Installing the AppImage to $OPT"
 	mkdir -p "$OPT"
-	install -m 0755 "$image" "$OPT/CyberGhost_VPN.AppImage"
+	install -m 0755 "$image" "$OPT/$IMAGE"
 
 	tmp=$(mktemp -d)
-	(cd "$tmp" && "$OPT/CyberGhost_VPN.AppImage" --appimage-extract >/dev/null 2>&1) || die "cannot extract the AppImage"
+	(cd "$tmp" && "$OPT/$IMAGE" --appimage-extract >/dev/null 2>&1) || die "cannot extract the AppImage"
 	root="$tmp/squashfs-root"
 
 	for icon in "$root$ICONS"/*/apps/"$APP.png" "$root$ICONS/scalable/apps/$APP.svg"; do
@@ -126,19 +127,19 @@ install_appimage() {
 	cat > /usr/share/applications/$APP.desktop <<EOF
 [Desktop Entry]
 Type=Application
-Name=CyberGhost VPN
+Name=CipherGhost
 GenericName=VPN Client
-Comment=CyberGhost VPN desktop client for Linux
-Exec=$OPT/CyberGhost_VPN.AppImage %U
+Comment=A CyberGhost VPN client for Linux
+Exec=$OPT/$IMAGE %U
 Icon=$APP
 Terminal=false
 Categories=Network;Security;
-Keywords=vpn;cyberghost;wireguard;openvpn;privacy;
+Keywords=vpn;wireguard;openvpn;privacy;cipherghost;
 StartupWMClass=$APP
 EOF
-	ln -sf "$OPT/CyberGhost_VPN.AppImage" /usr/local/bin/$APP
+	ln -sf "$OPT/$IMAGE" /usr/local/bin/$APP
 
-	say "Installing system components (CyberGhost CLI, helper, dependencies)"
+	say "Installing system components (VPN engine, helper, dependencies)"
 	payload="$tmp/payload"
 	mkdir -p "$payload"
 	tar --no-same-owner -xf "$root/usr/share/$APP/payload.tar" -C "$payload" || die "cannot unpack the system components"
@@ -150,7 +151,7 @@ EOF
 }
 
 uninstall() {
-	say "Removing CyberGhost VPN"
+	say "Removing CipherGhost"
 	if package_installed; then
 		case "$family" in
 			debian) apt-get remove -y $APP ;;
@@ -173,7 +174,7 @@ uninstall() {
 			refresh_caches
 		fi
 	fi
-	say "Done. Your CyberGhost login (~/.cyberghost) was kept."
+	say "Done. Your VPN login (~/.cyberghost) was kept."
 }
 
 if [ "$mode" = uninstall ]; then
@@ -211,7 +212,7 @@ else
 			# Files of an earlier AppImage setup belong to no package: pacman
 			# refuses to replace them unless told to.
 			overwrite=()
-			for p in /usr/libexec/"$APP"/* /usr/share/polkit-1/actions/org.cgvpn.gui.policy \
+			for p in /usr/libexec/"$APP"/* /usr/share/polkit-1/actions/io.github.fradinni.cipherghost.policy \
 				"/usr/share/applications/$APP.desktop" "$ICONS"/*/apps/"$APP".*; do
 				if [ -e "$p" ] && ! pacman -Qqo "$p" >/dev/null 2>&1; then
 					overwrite+=(--overwrite "$p")
@@ -227,4 +228,4 @@ else
 	esac
 fi
 
-say "CyberGhost VPN is installed. Start it from your application menu (or run '$APP')."
+say "CipherGhost is installed. Start it from your application menu (or run '$APP')."

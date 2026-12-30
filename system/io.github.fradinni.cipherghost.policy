@@ -3,25 +3,25 @@
  "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <vendor>CyberGhost VPN for Linux (GUI)</vendor>
-  <vendor_url>https://www.cyberghostvpn.com/</vendor_url>
-  <icon_name>cyberghost-vpn-gui</icon_name>
+  <vendor>CipherGhost</vendor>
+  <vendor_url>https://github.com/fradinni/cipherghost</vendor_url>
+  <icon_name>cipherghost</icon_name>
 
   <!--
     Lets the logged-in desktop user connect and disconnect the VPN without a
     password prompt, like NetworkManager does for VPN connections. The helper
-    only runs the root-owned CyberGhost CLI with validated arguments, acting on
-    the calling user's own CyberGhost configuration.
+    only runs the root-owned official VPN CLI with validated arguments, acting
+    on the calling user's own CLI configuration.
     Remote/inactive sessions need administrator authentication.
   -->
-  <action id="org.cgvpn.gui.helper">
-    <description>Connect or disconnect the CyberGhost VPN</description>
-    <message>Authentication is required to change the CyberGhost VPN connection</message>
+  <action id="io.github.fradinni.cipherghost.helper">
+    <description>Connect or disconnect the VPN</description>
+    <message>Authentication is required to change the VPN connection</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin_keep</allow_inactive>
       <allow_active>yes</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/cyberghost-vpn-gui/cyberghost-vpn-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/cipherghost/cipherghost-helper</annotate>
   </action>
 </policyconfig>

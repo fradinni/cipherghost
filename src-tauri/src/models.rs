@@ -94,6 +94,29 @@ pub struct Server {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CountryCities {
+    pub code: String,
+    pub cities: Vec<City>,
+}
+
+/// The cities of every country of one server type, for search and per-country load.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityIndex {
+    pub protocol: String,
+    pub server_type: String,
+    /// Unix time in seconds; 0 when the index was never built.
+    pub updated: u64,
+    /// False when some countries could not be listed.
+    pub complete: bool,
+    pub countries: Vec<CountryCities>,
+    /// Set in replies while a newer index is being built.
+    #[serde(default, skip_deserializing)]
+    pub building: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StreamingService {
     pub name: String,
     pub country_code: String,

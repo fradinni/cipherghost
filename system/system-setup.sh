@@ -1,10 +1,10 @@
 #!/bin/bash
 #
-# System setup for the CyberGhost VPN Linux GUI.
+# System setup of CipherGhost.
 #
-# Installs (or removes) the system components the GUI needs:
-#   - the CyberGhost CLI engine in /usr/local/cyberghost (bundled with the GUI)
-#   - the privileged helper in /usr/libexec/cyberghost-vpn-gui
+# Installs (or removes) the system components the application needs:
+#   - the VPN engine (official CLI) in /usr/local/cyberghost (bundled)
+#   - the privileged helper in /usr/libexec/cipherghost
 #   - the polkit policy that authorises the helper
 #   - the distribution packages the CLI relies on (openvpn, wireguard-tools, ...)
 #
@@ -18,8 +18,8 @@
 #   install-deps                distribution packages only
 #   install-cli <payload-dir>   CLI engine only (<payload-dir>/cli)
 #   install-helper <payload-dir> helper + polkit policy only
-#   remove-cli                  disconnect CyberGhost, remove the CLI if this GUI installed it
-#   uninstall-all               remove helper, policy and CLI (if installed by the GUI)
+#   remove-cli                  disconnect the VPN, remove the CLI if this application installed it
+#   uninstall-all               remove helper, policy and CLI (if installed by this application)
 #   status                      print the state of every component
 #
 # A payload directory that root does not own (the AppImage setup stages it in
@@ -30,11 +30,12 @@ set -u
 
 CLI_DIR="/usr/local/cyberghost"
 CLI_LINK="/usr/bin/cyberghostvpn"
-MARKER="$CLI_DIR/.installed-by-cyberghost-vpn-gui"
-HELPER_DIR="/usr/libexec/cyberghost-vpn-gui"
-HELPER="$HELPER_DIR/cyberghost-vpn-helper"
-POLICY="/usr/share/polkit-1/actions/org.cgvpn.gui.policy"
+MARKER="$CLI_DIR/.installed-by-cipherghost"
+HELPER_DIR="/usr/libexec/cipherghost"
+HELPER="$HELPER_DIR/cipherghost-helper"
+POLICY="/usr/share/polkit-1/actions/io.github.fradinni.cipherghost.policy"
 APPIMAGE_MARKER="$HELPER_DIR/.installed-by-appimage"
+RUN_DIR="/run/cipherghost"
 SETUP_COPY=""
 vpn_stopped=0
 
@@ -88,7 +89,7 @@ secure_payload() {
 	odd=$(find "$src" \( \( ! -type f ! -type d \) -o \( -type f -links +1 \) \) -print -quit 2>/dev/null) ||
 		fail "cannot read the setup files in $src"
 	[ -z "$odd" ] || fail "the setup files contain a symbolic link, a hard link or a special file ($odd); refusing to install them"
-	SETUP_COPY=$(mktemp -d /run/cgvpn-setup.XXXXXX 2>/dev/null || mktemp -d /tmp/cgvpn-setup.XXXXXX) ||
+	SETUP_COPY=$(mktemp -d /run/cipherghost-setup.XXXXXX 2>/dev/null || mktemp -d /tmp/cipherghost-setup.XXXXXX) ||
 		fail "cannot create a temporary directory"
 	trap 'rm -rf "$SETUP_COPY"' EXIT
 	# inside the root-only (0700) directory, whatever modes cp gives the copy
@@ -209,9 +210,9 @@ install_deps() {
 
 # --------------------------------------------------------------------- VPN ---
 
-# true when a CyberGhost tunnel is up: its WireGuard interface, or an OpenVPN
+# true when a tunnel of the CLI is up: its WireGuard interface, or an OpenVPN
 # process running on the CLI's configuration.
-cyberghost_tunnel_up() {
+cli_tunnel_up() {
 	local p comm
 	[ -e /sys/class/net/cyberghost ] && return 0
 	for p in /proc/[0-9]*; do
@@ -225,27 +226,31 @@ cyberghost_tunnel_up() {
 	return 1
 }
 
-# stop_vpn: disconnects a CyberGhost tunnel (and nothing else), removes the
-# kill switch and the IPv6 guard and repairs DNS. The helper does all of this
-# when root runs it directly (maintenance mode). The CLI's --stop ends every
-# OpenVPN process and WireGuard interface on the system, so it is only a
-# fallback for a CyberGhost tunnel when the helper is missing.
+# stop_vpn: disconnects a tunnel of the CLI (and nothing else), removes the
+# kill switch and the IPv6 guard and repairs DNS. The
+# helper does all of this when root runs it directly (maintenance mode). The
+# CLI's --stop ends every OpenVPN process and WireGuard interface on the
+# system, so it is only a fallback for a tunnel of the CLI when the helper is
+# missing. Only used when the application is removed.
 stop_vpn() {
+	local t
 	[ "$vpn_stopped" = 1 ] && return 0
 	vpn_stopped=1
-	if cyberghost_tunnel_up; then
-		step "Disconnecting CyberGhost VPN"
+	if cli_tunnel_up; then
+		step "Disconnecting the VPN"
 	fi
 	if [ -x "$HELPER" ]; then
 		env -u PKEXEC_UID -u SUDO_UID -u SUDO_GID -u SUDO_USER timeout 60 "$HELPER" disconnect >/dev/null 2>&1 ||
-			say "warning: the helper could not disconnect CyberGhost VPN."
-	elif [ -x "$CLI_DIR/cyberghostvpn" ] && cyberghost_tunnel_up; then
+			say "warning: the helper could not disconnect the VPN."
+	elif [ -x "$CLI_DIR/cyberghostvpn" ] && cli_tunnel_up; then
 		USER=root timeout 60 "$CLI_DIR/cyberghostvpn" --stop >/dev/null 2>&1 || true
 	fi
 	if have nft; then
-		nft delete table inet cgvpn_killswitch >/dev/null 2>&1 || true
+		for t in cipherghost_killswitch cipherghost_v6guard; do
+			nft delete table inet "$t" >/dev/null 2>&1 || true
+		done
 	fi
-	rm -rf /run/cyberghost-vpn-gui
+	rm -rf "$RUN_DIR"
 }
 
 # --------------------------------------------------------------------- CLI ---
@@ -273,7 +278,7 @@ fix_cli_permissions() {
 install_cli() {
 	local src="$1/cli" f mode
 	if [ ! -x "$src/cyberghostvpn" ]; then
-		say "No bundled CyberGhost CLI found in $src; skipping."
+		say "No bundled VPN engine (official CLI) found in $src; skipping."
 		return 0
 	fi
 	local bundled installed=""
@@ -284,9 +289,9 @@ install_cli() {
 	fi
 
 	if [ -x "$CLI_DIR/cyberghostvpn" ] && [ -n "$installed" ] && ! version_gt "$bundled" "$installed"; then
-		say "CyberGhost CLI $installed is already installed."
+		say "VPN engine (official CLI) $installed is already installed."
 	else
-		step "Installing the CyberGhost CLI engine $bundled"
+		step "Installing the VPN engine (official CLI) $bundled"
 		if [ -L "$CLI_DIR" ] || { [ -e "$CLI_DIR" ] && [ ! -d "$CLI_DIR" ]; }; then
 			rm -f "$CLI_DIR" || return 1
 		fi
@@ -325,11 +330,11 @@ install_cli() {
 
 remove_cli() {
 	if [ ! -f "$MARKER" ]; then
-		say "The CyberGhost CLI was not installed by this application; leaving it in place."
+		say "The VPN engine (official CLI) was not installed by this application; leaving it in place."
 		return 0
 	fi
 	stop_vpn
-	step "Removing the CyberGhost CLI engine"
+	step "Removing the VPN engine (official CLI)"
 	if [ -L "$CLI_LINK" ] && [ "$(readlink "$CLI_LINK")" = "$CLI_DIR/cyberghostvpn" ]; then
 		rm -f "$CLI_LINK" || return 1
 	fi
@@ -344,13 +349,13 @@ install_helper() {
 		say "The helper and the polkit policy belong to an installed package; keeping them."
 		return 0
 	fi
-	[ -f "$src/cyberghost-vpn-helper" ] || { say "Helper not found in $src"; return 1; }
-	[ -f "$src/org.cgvpn.gui.policy" ] || { say "Polkit policy not found in $src"; return 1; }
+	[ -f "$src/cipherghost-helper" ] || { say "Helper not found in $src"; return 1; }
+	[ -f "$src/io.github.fradinni.cipherghost.policy" ] || { say "Polkit policy not found in $src"; return 1; }
 	step "Installing the privileged helper and polkit policy"
 	mkdir -p "$HELPER_DIR" /usr/share/polkit-1/actions || return 1
-	install -o root -g root -m 0755 "$src/cyberghost-vpn-helper" "$HELPER.new" || return 1
+	install -o root -g root -m 0755 "$src/cipherghost-helper" "$HELPER.new" || return 1
 	mv -f "$HELPER.new" "$HELPER" || return 1
-	install -o root -g root -m 0644 "$src/org.cgvpn.gui.policy" "$POLICY" || return 1
+	install -o root -g root -m 0644 "$src/io.github.fradinni.cipherghost.policy" "$POLICY" || return 1
 	if [ -f "$src/system-setup.sh" ]; then
 		install -o root -g root -m 0755 "$src/system-setup.sh" "$HELPER_DIR/system-setup.sh" || return 1
 	fi
@@ -398,7 +403,7 @@ case "$cmd" in
 		need_payload
 		step "Checking required packages"
 		install_deps || fail "the required packages could not be installed (see the log above)"
-		install_cli "$payload" || fail "the CyberGhost CLI could not be installed"
+		install_cli "$payload" || fail "the VPN engine (official CLI) could not be installed"
 		install_helper "$payload" || fail "the helper could not be installed"
 		printf '@@RESULT ok\n'
 		;;
@@ -406,7 +411,7 @@ case "$cmd" in
 		need_payload
 		step "Checking required packages"
 		install_deps || fail "the required packages could not be installed (see the log above)"
-		install_cli "$payload" || fail "the CyberGhost CLI could not be installed"
+		install_cli "$payload" || fail "the VPN engine (official CLI) could not be installed"
 		printf '@@RESULT ok\n'
 		;;
 	install-deps)
@@ -416,7 +421,7 @@ case "$cmd" in
 		;;
 	install-cli)
 		need_payload
-		install_cli "$payload" || fail "the CyberGhost CLI could not be installed"
+		install_cli "$payload" || fail "the VPN engine (official CLI) could not be installed"
 		printf '@@RESULT ok\n'
 		;;
 	install-helper)
@@ -427,7 +432,7 @@ case "$cmd" in
 	remove-cli)
 		require_root
 		stop_vpn
-		remove_cli || fail "the CyberGhost CLI could not be removed"
+		remove_cli || fail "the VPN engine (official CLI) could not be removed"
 		printf '@@RESULT ok\n'
 		;;
 	uninstall-all)

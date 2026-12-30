@@ -2,150 +2,170 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorText, on } from "./lib/api";
+import { APP_NAME } from "./lib/brand";
 import { useStatus, useStore } from "./lib/store";
-import { ConnectionPanel } from "./components/ConnectionPanel";
-import { ServerBrowser, type Category } from "./components/ServerBrowser";
+import { Home } from "./components/Home";
+import { Locations, type Tab } from "./components/Locations";
 import { SettingsView, type SettingsSection } from "./components/Settings";
 import { LoginScreen, SetupScreen } from "./components/Setup";
 import { Banner, Modal, Spinner } from "./components/Common";
 import { Ghost, Icon } from "./components/Icons";
 
-function TitleBar() {
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const onChange = () => setMatches(m.matches);
+    onChange();
+    m.addEventListener("change", onChange);
+    return () => m.removeEventListener("change", onChange);
+  }, [query]);
+  return matches;
+}
+
+/** The app's header bar; the window controls are left out when the desktop draws its own title bar. */
+function HeaderBar({ leading, title, trailing }: { leading?: ReactNode; title?: ReactNode; trailing?: ReactNode }) {
+  const systemTitlebar = useStore().settings?.systemTitlebar ?? false;
   const win = getCurrentWindow();
   return (
-    <div className="titlebar" data-tauri-drag-region>
-      <div className="titlebar-brand" data-tauri-drag-region>
-        <Ghost size={16} />
-        <span data-tauri-drag-region>CyberGhost VPN</span>
+    <header className="headerbar" data-tauri-drag-region>
+      {leading}
+      <div className="hb-title" data-tauri-drag-region>
+        {title ?? (
+          <>
+            <Ghost size={20} />
+            <span data-tauri-drag-region>{APP_NAME}</span>
+          </>
+        )}
       </div>
-      <div className="titlebar-actions">
-        <button onClick={() => win.minimize().catch(() => undefined)} aria-label="Minimize" title="Minimize">
-          <Icon.Minimize size={14} />
-        </button>
-        <button className="close" onClick={() => win.close().catch(() => undefined)} aria-label="Close" title="Close">
-          <Icon.Close size={14} />
-        </button>
-      </div>
-    </div>
+      <div className="hb-spacer" data-tauri-drag-region />
+      {trailing}
+      {!systemTitlebar && (
+        <div className="hb-window">
+          <button onClick={() => win.minimize().catch(() => undefined)} aria-label="Minimize" title="Minimize">
+            <Icon.Minimize size={14} />
+          </button>
+          <button className="close" onClick={() => win.close().catch(() => undefined)} aria-label="Close" title="Close">
+            <Icon.Close size={14} />
+          </button>
+        </div>
+      )}
+    </header>
+  );
+}
+
+function StatusPill() {
+  const status = useStatus();
+  const phase = status?.phase ?? "disconnected";
+  const state = phase === "connected" ? "on" : phase === "disconnected" ? (status?.blocked ? "blocked" : "off") : "busy";
+  const label = { on: "Protected", off: "Not protected", blocked: "Blocked", busy: phase === "connecting" ? "Connecting" : "Disconnecting" }[state];
+  return (
+    <span className={`hb-status ${state}`} role="status">
+      <span className="dot" /> {label}
+    </span>
   );
 }
 
 type View = "home" | "settings";
 
-function Rail({
-  view,
-  section,
-  expanded,
-  category,
-  onHome,
-  onServers,
-  onFavorites,
-  onSettings,
-}: {
-  view: View;
-  section: SettingsSection;
-  expanded: boolean;
-  category: Category;
-  onHome: () => void;
-  onServers: () => void;
-  onFavorites: () => void;
-  onSettings: (s: SettingsSection) => void;
-}) {
-  const connected = useStatus()?.phase === "connected";
-  const item = (active: boolean, label: string, onClick: () => void, icon: ReactNode) => (
-    <button className={`rail-item ${active ? "active" : ""}`} onClick={onClick} title={label} aria-label={label} aria-current={active ? "page" : undefined}>
-      {icon}
-    </button>
-  );
-  return (
-    <nav className="rail">
-      {item(view === "home" && !expanded, "CyberGhost VPN", onHome, (
-        <span className={`rail-ghost ${connected ? "on" : ""}`}>
-          <Ghost size={22} body={connected ? "#FFCC00" : "#B3B7D6"} eyes="#1C1E30" />
-        </span>
-      ))}
-      {item(view === "home" && expanded && category !== "favorites", "All servers", onServers, <Icon.Globe size={20} />)}
-      {item(view === "home" && expanded && category === "favorites", "Favorites", onFavorites, <Icon.Star size={20} />)}
-      {item(view === "settings" && section === "privacy", "Privacy settings", () => onSettings("privacy"), <Icon.Shield size={20} />)}
-      <div className="rail-spacer" />
-      {item(view === "settings" && section === "account", "My Account", () => onSettings("account"), <Icon.User size={20} />)}
-      {item(view === "settings" && section !== "account" && section !== "privacy", "Settings", () => onSettings("general"), <Icon.Gear size={20} />)}
-    </nav>
-  );
-}
-
 function MainScreen() {
   const store = useStore();
-  const { setToast } = store;
-  const settings = store.settings!;
+  const { setToast, toggleConnection } = store;
+  const wide = useMediaQuery("(min-width: 760px)");
   const [view, setView] = useState<View>("home");
   const [section, setSection] = useState<SettingsSection>("general");
-  const [category, setCategory] = useState<Category>("all");
-  const [expanded, setExpanded] = useState<boolean>(settings.expanded);
+  const [tab, setTab] = useState<Tab>("all");
+  const [showLocations, setShowLocations] = useState(false);
+  const [focusSearch, setFocusSearch] = useState(0);
 
-  const setMode = useCallback(
-    (value: boolean) => {
-      setExpanded(value);
-      api.setWindowMode(value).catch((e) => setToast(errorText(e)));
-    },
-    [setToast],
-  );
-
-  // The window starts compact before login; restore the saved layout.
+  // Restore the size the window had last time (compact or wide); the layout follows the width.
   useEffect(() => {
-    api.setWindowMode(expanded).catch((e) => setToast(errorText(e)));
+    api.setWindowMode(store.settings?.expanded ?? false).catch((e) => setToast(errorText(e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    const sub = on("open-settings", () => {
-      setView("settings");
-      setSection("general");
-    });
-    return () => {
-      sub.then((u) => u());
-    };
-  }, []);
-
-  const openBrowser = (c: Category = "all") => {
-    setView("home");
-    setCategory(c);
-    if (!expanded) setMode(true);
-  };
   const openSettings = useCallback((s: SettingsSection) => {
     setSection(s);
     setView("settings");
   }, []);
 
-  return (
-    <div className="shell">
-      <Rail
-        view={view}
-        section={section}
-        expanded={expanded}
-        category={category}
-        onHome={() => {
-          setView("home");
-          if (expanded) setMode(false);
-        }}
-        onServers={() => openBrowser("all")}
-        onFavorites={() => openBrowser("favorites")}
-        onSettings={openSettings}
+  const browse = useCallback(() => {
+    setView("home");
+    setShowLocations(true);
+    setFocusSearch((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    const sub = on("open-settings", () => openSettings("general"));
+    return () => {
+      sub.then((u) => u());
+    };
+  }, [openSettings]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        browse();
+      } else if (ctrl && e.key === ",") {
+        e.preventDefault();
+        openSettings("general");
+      } else if (ctrl && e.key === "Enter") {
+        e.preventDefault();
+        toggleConnection();
+      } else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".modal, .menu")) {
+        if (view === "settings") setView("home");
+        else if (!wide && showLocations) setShowLocations(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [browse, openSettings, toggleConnection, view, wide, showLocations]);
+
+  const header =
+    view === "settings" ? (
+      <HeaderBar
+        leading={
+          <button className="hb-btn" onClick={() => setView("home")} aria-label="Back" title="Back (Esc)">
+            <Icon.Back size={18} />
+          </button>
+        }
+        title={<span className="hb-page">Settings</span>}
+        trailing={<StatusPill />}
       />
-      {view === "settings" ? (
-        <SettingsView section={section} onSection={setSection} wide={expanded} />
-      ) : (
-        <>
-          <ConnectionPanel
-            expanded={expanded}
-            onToggleExpand={() => setMode(!expanded)}
-            onOpenBrowser={() => openBrowser("all")}
-            onOpenSettings={openSettings}
-          />
-          {expanded && <ServerBrowser category={category} onCategory={setCategory} onOpenSettings={openSettings} />}
-        </>
-      )}
-    </div>
+    ) : (
+      <HeaderBar
+        trailing={
+          <>
+            {!wide && showLocations && <StatusPill />}
+            <button className="hb-btn" onClick={() => openSettings("general")} aria-label="Settings" title="Settings (Ctrl+,)">
+              <Icon.Gear size={18} />
+            </button>
+          </>
+        }
+      />
+    );
+
+  let body: ReactNode;
+  if (view === "settings") body = <SettingsView section={section} onSection={setSection} wide={wide} />;
+  else if (wide)
+    body = (
+      <div className="layout-two">
+        <aside className="side">
+          <Home onBrowse={browse} onOpenSettings={openSettings} />
+        </aside>
+        <Locations tab={tab} onTab={setTab} focusSearch={focusSearch} />
+      </div>
+    );
+  else if (showLocations) body = <Locations tab={tab} onTab={setTab} onBack={() => setShowLocations(false)} focusSearch={focusSearch} />;
+  else body = <Home onBrowse={browse} onOpenSettings={openSettings} />;
+
+  return (
+    <>
+      {header}
+      <div className="app-body">{body}</div>
+    </>
   );
 }
 
@@ -170,10 +190,10 @@ function QuitDialog({ onCancel }: { onCancel: () => void }) {
       onClose={quitting ? undefined : onCancel}
       actions={
         <>
-          <button className="btn ghost" onClick={onCancel} disabled={!!quitting}>
+          <button className="btn outline" onClick={onCancel} disabled={!!quitting}>
             Cancel
           </button>
-          <button className="btn ghost" onClick={() => quit(false)} disabled={!!quitting}>
+          <button className="btn outline" onClick={() => quit(false)} disabled={!!quitting}>
             {quitting === "stay" && <Spinner size={14} />} Quit, stay connected
           </button>
           <button className="btn primary" onClick={() => quit(true)} disabled={!!quitting}>
@@ -195,13 +215,17 @@ function QuitDialog({ onCancel }: { onCancel: () => void }) {
   );
 }
 
+function useEffectiveTheme(theme: "system" | "dark" | "light"): "dark" | "light" {
+  const prefersDark = useMediaQuery("(prefers-color-scheme: dark)");
+  return theme === "system" ? (prefersDark ? "dark" : "light") : theme;
+}
+
 export default function App() {
   const store = useStore();
   const { toast, setToast } = store;
   const [skipSetup, setSkipSetup] = useState(false);
   const [quitAsk, setQuitAsk] = useState(false);
-  const theme = store.settings?.theme ?? "dark";
-  const systemTitlebar = store.settings?.systemTitlebar ?? false;
+  const theme = useEffectiveTheme(store.settings?.theme ?? "system");
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -220,7 +244,7 @@ export default function App() {
     };
   }, []);
 
-  let content;
+  let content: ReactNode;
   if (!store.ready) {
     content = (
       <div className="splash">
@@ -231,8 +255,10 @@ export default function App() {
   } else if (store.bootError || !store.env || !store.settings) {
     content = (
       <div className="splash">
-        <Ghost size={72} body="#B3B7D6" />
-        <p>CyberGhost VPN could not start: {store.bootError}</p>
+        <Ghost size={72} tone="muted" />
+        <p>
+          {APP_NAME} could not start: {store.bootError}
+        </p>
         <button className="btn primary" onClick={store.reload}>
           Retry
         </button>
@@ -242,14 +268,18 @@ export default function App() {
     content = <SetupScreen onContinue={() => setSkipSetup(true)} />;
   } else if (!store.account?.loggedIn) {
     content = <LoginScreen onRunSetup={() => setSkipSetup(false)} />;
-  } else {
-    content = <MainScreen />;
   }
 
   return (
-    <div className={`app theme-${theme}`}>
-      {!systemTitlebar && <TitleBar />}
-      <div className="app-body">{content}</div>
+    <div className="app">
+      {content ? (
+        <>
+          <HeaderBar />
+          <div className="app-body">{content}</div>
+        </>
+      ) : (
+        <MainScreen />
+      )}
       {quitAsk && <QuitDialog onCancel={() => setQuitAsk(false)} />}
       {createPortal(
         <div className="toast-region" aria-live="polite">

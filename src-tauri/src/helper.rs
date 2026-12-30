@@ -35,9 +35,9 @@ pub fn helper_available() -> bool {
 }
 
 fn pkexec_path() -> Option<std::path::PathBuf> {
-    // CGVPN_PKEXEC lets tests substitute a launcher; release builds ignore it.
+    // CIPHERGHOST_PKEXEC lets tests substitute a launcher; release builds ignore it.
     if cfg!(any(debug_assertions, test)) {
-        if let Some(p) = std::env::var_os("CGVPN_PKEXEC") {
+        if let Some(p) = std::env::var_os("CIPHERGHOST_PKEXEC") {
             return Some(p.into());
         }
     }
@@ -180,7 +180,7 @@ pub async fn run_helper(
     on_event: impl FnMut(HelperEvent) + Send,
 ) -> Result<HelperOutcome, String> {
     if !helper_available() {
-        return Err("The CyberGhost system components are not installed. Open Settings → Help to run the system setup.".into());
+        return Err("The system components are not installed. Open Settings → Help to run the system setup.".into());
     }
     let timeout = if args.first().map(String::as_str) == Some("connect") { CONNECT_TIMEOUT } else { DEFAULT_TIMEOUT };
     run_privileged(paths::HELPER_PATH, args, stdin_data, timeout, on_event).await
@@ -230,9 +230,9 @@ mod tests {
 
     #[test]
     fn parses_helper_protocol() {
-        let dir = std::env::temp_dir().join(format!("cgvpn-helper-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cipherghost-helper-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("CGVPN_PKEXEC", fake_launcher(&dir));
+        std::env::set_var("CIPHERGHOST_PKEXEC", fake_launcher(&dir));
         let helper = dir.join("fake-helper").to_string_lossy().to_string();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let t = Duration::from_secs(20);
@@ -263,7 +263,7 @@ mod tests {
 
         let missing = rt.block_on(run_privileged("/bin/false", &[], None, t, |_| {})).unwrap();
         assert!(!missing.ok && missing.message.is_some());
-        std::env::remove_var("CGVPN_PKEXEC");
+        std::env::remove_var("CIPHERGHOST_PKEXEC");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

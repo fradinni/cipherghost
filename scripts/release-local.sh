@@ -12,7 +12,7 @@
 # Options:
 #   --summary TEXT   summary paragraph for the changelog and release notes (with a bump)
 #   --native         build with the host toolchain instead of the container
-#   --offline        use a local CyberGhost CLI (see scripts/build.sh)
+#   --offline        use a local copy of the official CLI (see scripts/build.sh)
 #   --skip-build     publish the artifacts already in release/, built from this commit
 #   --no-publish     stop after the build and the checks: nothing is pushed or published
 #   -y, --yes        push and publish without asking
@@ -96,9 +96,9 @@ if [ "$SKIP_BUILD" = 0 ]; then
 fi
 
 echo "==> Checking the artifacts"
-ARTIFACTS=("CyberGhost_VPN-$VERSION-x86_64.AppImage" "cyberghost-vpn-gui_${VERSION}_amd64.deb"
-	"cyberghost-vpn-gui-$VERSION-1.x86_64.rpm" "cyberghost-vpn-gui-$VERSION-1-x86_64.pkg.tar.zst"
-	"CyberGhost_VPN-$VERSION-linux-x86_64-setup.run" "cyberghost-vpn-gui-$VERSION-linux-x86_64.tar.gz")
+ARTIFACTS=("CipherGhost-$VERSION-x86_64.AppImage" "cipherghost_${VERSION}_amd64.deb"
+	"cipherghost-$VERSION-1.x86_64.rpm" "cipherghost-$VERSION-1-x86_64.pkg.tar.zst"
+	"CipherGhost-$VERSION-linux-x86_64-setup.run" "cipherghost-$VERSION-linux-x86_64.tar.gz")
 for f in "${ARTIFACTS[@]}" BUILDINFO SHA256SUMS; do
 	[ -s "release/$f" ] || die "missing release/$f"
 done
@@ -139,7 +139,7 @@ PUSHED=1
 (
 	cd release
 	gh release create "$TAG" --verify-tag \
-		--title "CyberGhost VPN for Linux $VERSION" \
+		--title "CipherGhost $VERSION" \
 		--notes-file ../build/release-notes.md \
 		"${ARTIFACTS[@]}" BUILDINFO SHA256SUMS
 ) || die "the release was not created; main and $TAG are pushed: run scripts/release-local.sh --skip-build to retry"

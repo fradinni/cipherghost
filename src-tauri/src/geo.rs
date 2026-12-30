@@ -91,7 +91,7 @@ pub async fn lookup() -> Option<GeoInfo> {
     None
 }
 
-/// Picks the CyberGhost country closest to the user.
+/// Picks the VPN country closest to the user.
 pub fn nearest_country(home: Option<&GeoInfo>, available: &[String]) -> Option<String> {
     if available.is_empty() {
         return None;

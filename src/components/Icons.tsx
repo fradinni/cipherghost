@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useId, type CSSProperties, type ReactNode } from "react";
 
 interface IconProps {
   size?: number;
@@ -206,6 +206,31 @@ export const Icon = {
       <path d="M7 9l3 3-3 3M12.5 15H17" />
     </Svg>
   ),
+  Lock: (p: IconProps) => (
+    <Svg {...p}>
+      <rect x="4.5" y="10.5" width="15" height="10" rx="2" />
+      <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
+    </Svg>
+  ),
+  Devices: (p: IconProps) => (
+    <Svg {...p}>
+      <rect x="3" y="5" width="13" height="9" rx="1.5" />
+      <path d="M6 18h7M9.5 14v4" />
+      <rect x="17" y="9" width="4.5" height="9" rx="1" />
+    </Svg>
+  ),
+  Dns: (p: IconProps) => (
+    <Svg {...p}>
+      <rect x="4" y="4" width="16" height="6" rx="1.5" />
+      <rect x="4" y="14" width="16" height="6" rx="1.5" />
+      <path d="M7.5 7h.01M7.5 17h.01" />
+    </Svg>
+  ),
+  Back: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M19 12H5M11 6l-6 6 6 6" />
+    </Svg>
+  ),
   Copy: (p: IconProps) => (
     <Svg {...p}>
       <rect x="8" y="8" width="12" height="12" rx="2" />
@@ -214,26 +239,25 @@ export const Icon = {
   ),
 };
 
-/** The ghost mark (an original drawing, not the CyberGhost trademark). */
-export function Ghost({
-  size = 40,
-  body = "#FFCC00",
-  eyes = "#1C1E30",
-  className,
-}: {
-  size?: number;
-  body?: string;
-  eyes?: string;
-  className?: string;
-}) {
+/** The CipherGhost mark: a masked ghost with a curled tail. "muted" is used while unprotected. */
+export function Ghost({ size = 40, tone = "brand", className }: { size?: number; tone?: "brand" | "muted"; className?: string }) {
+  const id = `ghost${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const muted = tone === "muted";
   return (
     <svg width={size} height={size} viewBox="0 0 100 100" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id={id} x1="0" y1="0" x2="0.35" y2="1">
+          <stop offset="0" stopColor={muted ? "var(--ghost-muted-1)" : "#7AF0DE"} />
+          <stop offset="1" stopColor={muted ? "var(--ghost-muted-2)" : "#14B8A6"} />
+        </linearGradient>
+      </defs>
       <path
-        d="M20 88 V46 C20 25.5 33.5 11 50 11 C66.5 11 80 25.5 80 46 V88 Q80 94 75 90.5 L70 86.5 Q65 83 60 86.5 L55 90.5 Q50 94 45 90.5 L40 86.5 Q35 83 30 86.5 L25 90.5 Q20 94 20 88 Z"
-        fill={body}
+        d="M50 9C29.6 9 18 25.5 18 46v24c0 10.5 6.2 18.5 14.5 18.5 6 0 8.2-5.2 13-5.2s7 6.7 14.5 6.7c8.6 0 12.6-5.6 20.5-3.2-3.6-5-1.5-11.3-1.5-19.3V46C79 25.5 70.4 9 50 9z"
+        fill={`url(#${id})`}
       />
-      <ellipse cx="39.5" cy="45" rx="5.6" ry="8.2" fill={eyes} />
-      <ellipse cx="60.5" cy="45" rx="5.6" ry="8.2" fill={eyes} />
+      <rect x="27" y="37" width="46" height="18" rx="9" fill="#0B1114" />
+      <rect x="35.5" y="43.6" width="10" height="4.8" rx="2.4" fill={muted ? "#6B7C84" : "#7AF0DE"} />
+      <rect x="54.5" y="43.6" width="10" height="4.8" rx="2.4" fill={muted ? "#6B7C84" : "#7AF0DE"} />
     </svg>
   );
 }

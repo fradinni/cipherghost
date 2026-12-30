@@ -1,42 +1,42 @@
 #!/bin/bash
-# Puts the official CyberGhost Linux CLI in vendor/cyberghost-cli.
+# Puts the official Linux CLI in vendor/cli.
 #
-# The CLI is proprietary software of CyberGhost; it is not stored in this
+# The CLI is proprietary software of its vendor; it is not stored in this
 # repository. By default every build downloads the current package from the
-# CyberGhost website: the download page redirects to the versioned zip on
+# vendor's website: the download page redirects to the versioned zip on
 # download.cyberghostvpn.com. The zip is cached in build/cli-download and
 # downloaded again when the version changes.
 #
 # Offline builds (no network access; the first match wins):
-#   CGVPN_CLI_ZIP=path     the official cyberghostvpn-linux-x86_64-*.zip
-#   CGVPN_CLI_DIR=path     an extracted 'cyberghost' folder of the official package
-#   CGVPN_OFFLINE=1        or --offline: the newest zip cached in build/cli-download,
-#                          then the newest ~/Desktop/cyberghostvpn-linux-x86_64-*/cyberghost
-#                          or /usr/local/cyberghost, then the CLI already in vendor/cyberghost-cli
+#   CIPHERGHOST_CLI_ZIP=path        the official cyberghostvpn-linux-x86_64-*.zip
+#   CIPHERGHOST_CLI_DIR=path        an extracted 'cyberghost' folder of the official package
+#   CIPHERGHOST_OFFLINE=1           or --offline: the newest zip cached in build/cli-download,
+#                                   then the newest ~/Desktop/cyberghostvpn-linux-x86_64-*/cyberghost
+#                                   or /usr/local/cyberghost, then the CLI already in vendor/cli
 #
 # Checksums: scripts/cli.sha256 pins every known CLI version, one line each:
 #   <version> <SHA-256 of the zip> <SHA-256 of cyberghost/cyberghostvpn>
 # The build fails when the zip or the executable does not match the pin of its
 # version, and when the version is not pinned yet. After checking a new CLI
-# release, add its line to scripts/cli.sha256; CGVPN_CLI_ACCEPT_NEW=1 builds
+# release, add its line to scripts/cli.sha256; CIPHERGHOST_CLI_ACCEPT_NEW=1 builds
 # it once without a pin and prints that line.
 #
 # Other settings:
-#   CGVPN_CLI_URL          download page (default: https://www.cyberghostvpn.com/download-linux)
-#   CGVPN_CLI_SHA256       expected SHA-256 of the zip (downloaded or CGVPN_CLI_ZIP),
-#                          used instead of scripts/cli.sha256; the build fails on a mismatch
-#   CGVPN_CLI_ACCEPT_NEW=1 accept a CLI version that scripts/cli.sha256 does not pin
+#   CIPHERGHOST_CLI_URL             download page (default: https://www.cyberghostvpn.com/download-linux)
+#   CIPHERGHOST_CLI_SHA256          expected SHA-256 of the zip (downloaded or CIPHERGHOST_CLI_ZIP),
+#                                   used instead of scripts/cli.sha256; the build fails on a mismatch
+#   CIPHERGHOST_CLI_ACCEPT_NEW=1    accept a CLI version that scripts/cli.sha256 does not pin
 set -euo pipefail
 
 abspath() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$PWD/$1" ;; esac; }
-CLI_ZIP=${CGVPN_CLI_ZIP:+$(abspath "$CGVPN_CLI_ZIP")}
-CLI_DIR=${CGVPN_CLI_DIR:+$(abspath "$CGVPN_CLI_DIR")}
-OFFLINE=${CGVPN_OFFLINE:-0}
+CLI_ZIP=${CIPHERGHOST_CLI_ZIP:+$(abspath "$CIPHERGHOST_CLI_ZIP")}
+CLI_DIR=${CIPHERGHOST_CLI_DIR:+$(abspath "$CIPHERGHOST_CLI_DIR")}
+OFFLINE=${CIPHERGHOST_OFFLINE:-0}
 [ "${1:-}" = "--offline" ] && OFFLINE=1
 cd "$(dirname "$0")/.."
 
-URL=${CGVPN_CLI_URL:-https://www.cyberghostvpn.com/download-linux}
-VENDOR=vendor/cyberghost-cli
+URL=${CIPHERGHOST_CLI_URL:-https://www.cyberghostvpn.com/download-linux}
+VENDOR=vendor/cli
 CACHE=build/cli-download
 STAGE=$CACHE/stage
 PINS=scripts/cli.sha256
@@ -66,7 +66,7 @@ extract_zip() {
 	elif command -v bsdtar >/dev/null; then
 		if [ -z "$2" ]; then bsdtar -tf "$1" >/dev/null; else bsdtar -xf "$1" -C "$2"; fi
 	else
-		echo "error: unzip, python3 or bsdtar is required to extract the CyberGhost CLI" >&2
+		echo "error: unzip, python3 or bsdtar is required to extract the official CLI" >&2
 		return 1
 	fi
 }
@@ -107,10 +107,10 @@ cli_version() {
 
 # unpinned VERSION: the policy for a version scripts/cli.sha256 does not know.
 unpinned() {
-	if [ "${CGVPN_CLI_ACCEPT_NEW:-0}" = 1 ]; then
-		warn "CyberGhost CLI $1 is not pinned in $PINS; accepted because CGVPN_CLI_ACCEPT_NEW=1."
+	if [ "${CIPHERGHOST_CLI_ACCEPT_NEW:-0}" = 1 ]; then
+		warn "Official CLI $1 is not pinned in $PINS; accepted because CIPHERGHOST_CLI_ACCEPT_NEW=1."
 	else
-		die "CyberGhost CLI $1 is not pinned in $PINS. Check the new release, then add its line to $PINS (CGVPN_CLI_ACCEPT_NEW=1 builds it once and prints the line)."
+		die "Official CLI $1 is not pinned in $PINS. Check the new release, then add its line to $PINS (CIPHERGHOST_CLI_ACCEPT_NEW=1 builds it once and prints the line)."
 	fi
 }
 
@@ -139,7 +139,7 @@ missing_files() {
 	printf '%s' "${out# }"
 }
 
-# check_cli DIR: DIR must hold the x86-64 Linux CyberGhost CLI executable.
+# check_cli DIR: DIR must hold the x86-64 Linux executable of the official CLI.
 check_cli() {
 	local bin=$1/cyberghostvpn
 	[ -f "$bin" ] || die "no cyberghostvpn in $1"
@@ -155,7 +155,7 @@ check_cli() {
 check_tree() {
 	local missing
 	missing=$(missing_files "$1")
-	[ -z "$missing" ] || die "the CyberGhost CLI in $1 is incomplete (missing, empty or unreadable: $missing).${2:+ $2}"
+	[ -z "$missing" ] || die "the official CLI in $1 is incomplete (missing, empty or unreadable: $missing).${2:+ $2}"
 	check_cli "$1"
 }
 
@@ -187,8 +187,8 @@ from_zip() {
 	esac
 
 	binsum=$(sha256 "$src/cyberghostvpn")
-	if [ -n "${CGVPN_CLI_SHA256:-}" ]; then
-		[ "$sum" = "$CGVPN_CLI_SHA256" ] || die "SHA-256 mismatch for $name (expected $CGVPN_CLI_SHA256)"
+	if [ -n "${CIPHERGHOST_CLI_SHA256:-}" ]; then
+		[ "$sum" = "$CIPHERGHOST_CLI_SHA256" ] || die "SHA-256 mismatch for $name (expected $CIPHERGHOST_CLI_SHA256)"
 	else
 		expected=$(pin "$version" 2)
 		if [ -z "$expected" ]; then
@@ -200,7 +200,7 @@ from_zip() {
 			expected=$(pin "$version" 3)
 			[ -z "$expected" ] || [ "$binsum" = "$expected" ] ||
 				die "SHA-256 mismatch for cyberghostvpn in $name: got $binsum, $PINS pins $expected"
-			echo "CyberGhost CLI $version matches its pin in $PINS"
+			echo "Official CLI $version matches its pin in $PINS"
 		fi
 	fi
 
@@ -214,7 +214,7 @@ from_zip() {
 # into $STAGE; only the public CA certificates, never per-device keys.
 from_dir() {
 	local src=$1 f
-	check_tree "$src" "An installed /usr/local/cyberghost keeps openvpn/ readable by root only: use the official zip (CGVPN_CLI_ZIP) or its extracted 'cyberghost' folder (CGVPN_CLI_DIR) instead."
+	check_tree "$src" "An installed /usr/local/cyberghost keeps openvpn/ readable by root only: use the official zip (CIPHERGHOST_CLI_ZIP) or its extracted 'cyberghost' folder (CIPHERGHOST_CLI_DIR) instead."
 	verify_binary "$src"
 	rm -rf "$STAGE"
 	mkdir -p "$STAGE/openvpn" "$STAGE/wireguard"
@@ -227,13 +227,13 @@ from_dir() {
 }
 
 download() {
-	command -v curl >/dev/null || die "curl is required to download the CyberGhost CLI (or build offline, see scripts/fetch-cli.sh)"
+	command -v curl >/dev/null || die "curl is required to download the official CLI (or build offline, see scripts/fetch-cli.sh)"
 	local zip_url name zip
-	echo "Resolving the CyberGhost CLI download ($URL)"
+	echo "Resolving the official CLI download ($URL)"
 	# HEAD first; some servers refuse it, then a one-byte ranged GET
 	zip_url=$("${CURL[@]}" --max-time 30 -I -o /dev/null -w '%{url_effective}' "$URL" 2>/dev/null) ||
 		zip_url=$("${CURL[@]}" --max-time 30 -r 0-0 -o /dev/null -w '%{url_effective}' "$URL") ||
-		die "could not reach $URL. To build offline, set CGVPN_CLI_ZIP, CGVPN_CLI_DIR or CGVPN_OFFLINE=1 (see scripts/fetch-cli.sh)."
+		die "could not reach $URL. To build offline, set CIPHERGHOST_CLI_ZIP, CIPHERGHOST_CLI_DIR or CIPHERGHOST_OFFLINE=1 (see scripts/fetch-cli.sh)."
 	name=$(basename "${zip_url%%\?*}")
 	case "$name" in
 		cyberghostvpn-linux-x86_64-*.zip) ;;
@@ -271,28 +271,28 @@ offline() {
 			echo "Offline: skipping $c (missing, empty or unreadable: $missing)"
 			continue
 		fi
-		echo "Offline: using the CyberGhost CLI in $c"
+		echo "Offline: using the official CLI in $c"
 		from_dir "$c"
 		return
 	done
 	if [ -x "$VENDOR/cyberghostvpn" ]; then
-		echo "Offline: keeping the CyberGhost CLI already in $VENDOR"
-		check_tree "$VENDOR" "Run scripts/fetch-cli.sh with network access, or set CGVPN_CLI_ZIP or CGVPN_CLI_DIR."
+		echo "Offline: keeping the official CLI already in $VENDOR"
+		check_tree "$VENDOR" "Run scripts/fetch-cli.sh with network access, or set CIPHERGHOST_CLI_ZIP or CIPHERGHOST_CLI_DIR."
 		verify_binary "$VENDOR"
 		KEEP=1
 		return
 	fi
-	die "offline build, but no CyberGhost CLI found. Set CGVPN_CLI_ZIP to the official zip or CGVPN_CLI_DIR to its extracted 'cyberghost' folder."
+	die "offline build, but no official CLI found. Set CIPHERGHOST_CLI_ZIP to the official zip or CIPHERGHOST_CLI_DIR to its extracted 'cyberghost' folder."
 }
 
 mkdir -p "$CACHE"
 if [ -n "$CLI_ZIP" ]; then
 	echo "Offline: using $CLI_ZIP"
-	[ -f "$CLI_ZIP" ] || die "CGVPN_CLI_ZIP: $CLI_ZIP not found"
+	[ -f "$CLI_ZIP" ] || die "CIPHERGHOST_CLI_ZIP: $CLI_ZIP not found"
 	from_zip "$CLI_ZIP"
 elif [ -n "$CLI_DIR" ]; then
-	echo "Offline: using the CyberGhost CLI in $CLI_DIR"
-	[ -d "$CLI_DIR" ] || die "CGVPN_CLI_DIR: $CLI_DIR not found"
+	echo "Offline: using the official CLI in $CLI_DIR"
+	[ -d "$CLI_DIR" ] || die "CIPHERGHOST_CLI_DIR: $CLI_DIR not found"
 	from_dir "$CLI_DIR"
 elif [ "$OFFLINE" = 1 ]; then
 	offline
@@ -306,4 +306,4 @@ chmod 755 "$STAGE/cyberghostvpn"
 rm -rf "$VENDOR"
 mkdir -p "$(dirname "$VENDOR")"
 mv "$STAGE" "$VENDOR"
-echo "CyberGhost CLI $(tr -d '[:space:]' < "$VENDOR/version" 2>/dev/null || echo '?') ready in $VENDOR"
+echo "Official CLI $(tr -d '[:space:]' < "$VENDOR/version" 2>/dev/null || echo '?') ready in $VENDOR"

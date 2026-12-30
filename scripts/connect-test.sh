@@ -4,21 +4,21 @@
 # and the IPv6 guard, then disconnects and checks that everything is undone.
 #
 # Needs an installed app (helper + polkit policy + CLI), a logged-in
-# CyberGhost account and an active desktop session (pkexec is authorised
+# VPN account and an active desktop session (pkexec is authorised
 # without a password there). It changes the network of this machine for a
 # few minutes and ends every other OpenVPN process and WireGuard interface,
-# like the CyberGhost CLI does when it connects.
+# like the CLI does when it connects.
 #
 # Usage: scripts/connect-test.sh [wireguard] [openvpn-udp] [openvpn-tcp]
-#   CGVPN_TEST_COUNTRY   country code to connect to (default: de)
-#   CGVPN_HELPER         helper path (default: the installed one)
+#   CIPHERGHOST_TEST_COUNTRY   country code to connect to (default: de)
+#   CIPHERGHOST_HELPER         helper path (default: the installed one)
 set -uo pipefail
 
-HELPER=${CGVPN_HELPER:-/usr/libexec/cyberghost-vpn-gui/cyberghost-vpn-helper}
-COUNTRY=${CGVPN_TEST_COUNTRY:-de}
+HELPER=${CIPHERGHOST_HELPER:-/usr/libexec/cipherghost/cipherghost-helper}
+COUNTRY=${CIPHERGHOST_TEST_COUNTRY:-de}
 IP_URL=https://api.ipify.org
 IP6_URL=https://api6.ipify.org
-RUN_DIR=/run/cyberghost-vpn-gui
+RUN_DIR=/run/cipherghost
 CASES=("$@")
 [ ${#CASES[@]} -gt 0 ] || CASES=(wireguard openvpn-udp openvpn-tcp)
 
@@ -32,11 +32,11 @@ public_ip() { curl -4 -fsS --max-time 10 "$@" "$IP_URL" 2>/dev/null; }
 status() { "$HELPER" status | sed -n 's/^@@STATUS //p'; }
 
 [ -x "$HELPER" ] || { echo "helper not installed at $HELPER" >&2; exit 2; }
-[ -x /usr/local/cyberghost/cyberghostvpn ] || { echo "CyberGhost CLI not installed" >&2; exit 2; }
-[ -s "$HOME/.cyberghost/config.ini" ] || { echo "not logged in to CyberGhost (no ~/.cyberghost/config.ini)" >&2; exit 2; }
+[ -x /usr/local/cyberghost/cyberghostvpn ] || { echo "the official CLI is not installed" >&2; exit 2; }
+[ -s "$HOME/.cyberghost/config.ini" ] || { echo "not logged in to the VPN account (no ~/.cyberghost/config.ini)" >&2; exit 2; }
 case "$(status)" in
 	down*) ;;
-	*) echo "a CyberGhost tunnel is already up: disconnect first" >&2; exit 2 ;;
+	*) echo "a VPN tunnel of the CLI is already up: disconnect first" >&2; exit 2 ;;
 esac
 
 # Whatever happens, leave the machine disconnected and unblocked.

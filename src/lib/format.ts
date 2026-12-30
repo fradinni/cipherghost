@@ -88,6 +88,12 @@ export function sameTarget(a?: ConnectTarget | null, b?: ConnectTarget | null): 
   return targetKey(a) === targetKey(b);
 }
 
+/** One line for a target: "Paris, France", "Netflix US", "Best location". */
+export function targetLabel(t?: ConnectTarget | null): string {
+  if (t?.city && t.kind !== "server" && !t.service) return `${t.city}, ${t.countryName ?? t.countryCode}`;
+  return targetTitle(t);
+}
+
 export function titleCase(s: string): string {
   return s.replace(/\b\p{L}/gu, (c) => c.toUpperCase());
 }
@@ -98,7 +104,7 @@ const TIPS = [
   "WireGuard® is usually the fastest protocol. Switch to OpenVPN TCP on restrictive networks.",
   "Smart rules can connect the VPN automatically when you launch the app or join an unsecured Wi-Fi.",
   "Streaming servers are optimized to unblock a specific service in a specific country.",
-  "Close the window and CyberGhost keeps protecting you from the system tray.",
+  "Close the window and CipherGhost keeps protecting you from the system tray.",
   "Torrenting servers are optimized for P2P traffic.",
 ];
 

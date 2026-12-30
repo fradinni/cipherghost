@@ -84,12 +84,12 @@ async fn check(app: &AppHandle) {
     let Some(network) = current else { return };
     let idle = state.status.lock().unwrap().phase == Phase::Disconnected;
     if changed && network.unsecured && idle {
-        vpn::notify(app, "CyberGhost VPN", &format!("Unsecured Wi-Fi \"{}\" detected. Connecting to protect you.", network.ssid));
+        vpn::notify(app, "CipherGhost", &format!("Unsecured Wi-Fi \"{}\" detected. Connecting to protect you.", network.ssid));
         let app = app.clone();
         let target = settings.last_target.clone();
         tauri::async_runtime::spawn(async move {
             if let Err(e) = vpn::connect(app.clone(), target).await {
-                vpn::notify(&app, "CyberGhost VPN", &e);
+                vpn::notify(&app, "CipherGhost", &e);
             }
         });
     }
