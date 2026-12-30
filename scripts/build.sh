@@ -5,12 +5,20 @@
 # Usage:
 #   scripts/build.sh                 build inside a podman/docker Ubuntu 22.04 container (recommended)
 #   scripts/build.sh --native        build with the host toolchain
+#   scripts/build.sh --offline       use a local CyberGhost CLI instead of downloading it
+#                                    (see scripts/fetch-cli.sh; combines with --native)
 #   BUNDLES=deb,appimage scripts/build.sh --native
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 MODE=container
-[ "${1:-}" = "--native" ] && MODE=native
+for arg in "$@"; do
+	case "$arg" in
+		--native) MODE=native ;;
+		--offline) export CGVPN_OFFLINE=1 ;;
+		*) echo "unknown option: $arg" >&2; exit 1 ;;
+	esac
+done
 BUNDLES=${BUNDLES:-deb,rpm,appimage,pacman}
 VERSION=$(node -p "require('./package.json').version")
 OUT=$ROOT/release
@@ -29,7 +37,7 @@ if [ "$MODE" = container ]; then
 		echo "podman or docker is required for the container build (or use --native)" >&2
 		exit 1
 	fi
-	# Vendor the CLI on the host (the container cannot see the Desktop folder).
+	# Download the CLI on the host; the container reuses vendor/cyberghost-cli.
 	bash scripts/prepare-payload.sh --vendor-only
 	"$ENGINE" build -t cgvpn-gui-builder -f packaging/container/Containerfile packaging/container
 	"$ENGINE" run --rm \
@@ -39,6 +47,7 @@ if [ "$MODE" = container ]; then
 		-e BUNDLES="$BUNDLES" \
 		-e npm_config_cache=/src/build/npm-cache \
 		-e CGVPN_SKIP_FINAL=1 \
+		-e CGVPN_SKIP_FETCH=1 \
 		cgvpn-gui-builder bash scripts/build.sh --native
 	CARGO_TARGET_DIR="$ROOT/build/target-container" bash scripts/build-arch-pkg.sh || echo "warning: Arch package not built"
 	finalize

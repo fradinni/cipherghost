@@ -5,31 +5,21 @@
 #   build/payload/system/     helper binary, polkit policy, system-setup.sh
 #
 # The CLI is proprietary software of CyberGhost; it is not stored in this
-# repository. It is copied from CGVPN_CLI_DIR (default: the extracted official
-# package on the Desktop, or an existing /usr/local/cyberghost install).
+# repository. scripts/fetch-cli.sh downloads it from the CyberGhost website,
+# or takes it from a local copy for offline builds (CGVPN_CLI_ZIP,
+# CGVPN_CLI_DIR, CGVPN_OFFLINE=1).
+# CGVPN_SKIP_FETCH=1 reuses vendor/cyberghost-cli as it is (the container
+# build sets it, because the host has already fetched the CLI).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 VENDOR=vendor/cyberghost-cli
+if [ "${CGVPN_SKIP_FETCH:-0}" != 1 ]; then
+	bash scripts/fetch-cli.sh
+fi
 if [ ! -x "$VENDOR/cyberghostvpn" ]; then
-	src="${CGVPN_CLI_DIR:-}"
-	if [ -z "$src" ]; then
-		for c in "$HOME"/Desktop/cyberghostvpn-linux-x86_64-*/cyberghost /usr/local/cyberghost; do
-			if [ -x "$c/cyberghostvpn" ]; then src="$c"; break; fi
-		done
-	fi
-	if [ -z "$src" ] || [ ! -x "$src/cyberghostvpn" ]; then
-		echo "error: CyberGhost CLI not found. Set CGVPN_CLI_DIR to the extracted 'cyberghost' folder of the official package." >&2
-		exit 1
-	fi
-	echo "Using CyberGhost CLI from $src"
-	mkdir -p "$VENDOR/openvpn" "$VENDOR/wireguard"
-	for f in cyberghostvpn version changelog readME.txt update-systemd-resolved; do
-		[ -e "$src/$f" ] && cp "$src/$f" "$VENDOR/$f"
-	done
-	# only the public CA certificates, never per-device keys
-	[ -r "$src/openvpn/ca.crt" ] && cp "$src/openvpn/ca.crt" "$VENDOR/openvpn/ca.crt" || true
-	[ -r "$src/wireguard/ca.crt" ] && cp "$src/wireguard/ca.crt" "$VENDOR/wireguard/ca.crt" || true
+	echo "error: CyberGhost CLI missing from $VENDOR; run scripts/fetch-cli.sh" >&2
+	exit 1
 fi
 
 if [ "${1:-}" = "--vendor-only" ]; then

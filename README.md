@@ -149,16 +149,32 @@ Requirements:
 
 - Node 20+ and Rust (stable).
 - Inkscape, only to regenerate the icons.
-- The official CLI package, extracted. The build looks in
-  `~/Desktop/cyberghostvpn-linux-x86_64-*/cyberghost` or `/usr/local/cyberghost`; set
-  `CGVPN_CLI_DIR` to use another folder. The CLI is proprietary and is not committed to
-  this repository.
+- `curl`, plus `unzip` (or `python3`). The CLI is proprietary and is not committed to this
+  repository. By default every build runs `scripts/fetch-cli.sh`, which downloads the
+  official package from <https://www.cyberghostvpn.com/download-linux> and extracts it
+  into `vendor/cyberghost-cli`. The zip is cached in `build/cli-download` and downloaded
+  again when CyberGhost publishes a new version. Set `CGVPN_CLI_SHA256` to make the build
+  fail unless the zip has that checksum.
 
 ```bash
 npm install
 npm run dist                    # everything, built in an Ubuntu 22.04 container (podman or docker)
 bash scripts/build.sh --native  # or with the host toolchain (needs webkit2gtk-4.1 and appindicator dev packages)
 ```
+
+Offline builds take the CLI from a local copy instead of the website:
+
+```bash
+CGVPN_CLI_ZIP=~/Downloads/cyberghostvpn-linux-x86_64-1.6.0.zip bash scripts/build.sh  # the official zip
+CGVPN_CLI_DIR=/path/to/cyberghostvpn-linux-x86_64-1.6.0/cyberghost bash scripts/build.sh  # an extracted package
+bash scripts/build.sh --offline   # can be combined with --native
+```
+
+`--offline` (or `CGVPN_OFFLINE=1`) uses the newest zip in `build/cli-download`, then
+`~/Desktop/cyberghostvpn-linux-x86_64-*/cyberghost` or `/usr/local/cyberghost`, then the
+CLI already in `vendor/cyberghost-cli`. Only the CLI is fetched offline: the container
+build still needs network access for its image, crates and npm packages, unless those
+are already cached.
 
 The container build targets glibc 2.35, so the binaries run on Ubuntu 22.04 and newer and
 on every current Fedora, Debian, Arch or openSUSE release.
