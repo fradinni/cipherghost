@@ -1,0 +1,11 @@
+node_modules/
+dist/
+release/
+src-tauri/target/
+helper/target/
+src-tauri/gen/
+# Proprietary CyberGhost CLI payload, copied by scripts/fetch-cli.sh
+vendor/cyberghost-cli/
+build/
+*.log
+.playwright-mcp/

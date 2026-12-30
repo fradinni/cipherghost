@@ -1,0 +1,123 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "cyberghost-vpn-gui",
+  "mainBinaryName": "cyberghost-vpn-gui",
+  "version": "1.0.0",
+  "identifier": "org.cgvpn.gui",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "CyberGhost VPN",
+        "width": 380,
+        "height": 660,
+        "minWidth": 380,
+        "minHeight": 600,
+        "resizable": true,
+        "decorations": false,
+        "visible": false,
+        "center": true,
+        "backgroundColor": "#1E2133"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage",
+      "pacman"
+    ],
+    "category": "Utility",
+    "publisher": "CyberGhost VPN Linux GUI contributors",
+    "copyright": "GUI: MIT License. The bundled CyberGhost CLI is proprietary software of CyberGhost S.R.L.",
+    "license": "MIT",
+    "shortDescription": "CyberGhost VPN desktop client for Linux",
+    "longDescription": "A desktop GUI for CyberGhost VPN on Linux. It wraps the official CyberGhost command line client (bundled) with a native-feeling interface: one-click connect, best location, country/city/server browser, streaming and torrenting servers, favorites, WireGuard and OpenVPN, kill switch, auto-connect, system tray and notifications.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "linux": {
+      "deb": {
+        "section": "net",
+        "priority": "optional",
+        "depends": [
+          "openvpn",
+          "wireguard-tools",
+          "nftables",
+          "pkexec | policykit-1",
+          "openssl",
+          "iproute2"
+        ],
+        "desktopTemplate": "../packaging/cyberghost-vpn-gui.desktop",
+        "files": {
+          "/usr/lib/cyberghost-vpn-gui": "../build/payload",
+          "/usr/libexec/cyberghost-vpn-gui/cyberghost-vpn-helper": "../build/payload/system/cyberghost-vpn-helper",
+          "/usr/share/polkit-1/actions/org.cgvpn.gui.policy": "../system/org.cgvpn.gui.policy",
+          "/usr/share/metainfo/org.cgvpn.gui.metainfo.xml": "../packaging/org.cgvpn.gui.metainfo.xml"
+        },
+        "postInstallScript": "../packaging/deb/postinst",
+        "preRemoveScript": "../packaging/deb/prerm"
+      },
+      "rpm": {
+        "release": "1",
+        "depends": [
+          "openvpn",
+          "wireguard-tools",
+          "nftables",
+          "polkit",
+          "openssl"
+        ],
+        "desktopTemplate": "../packaging/cyberghost-vpn-gui.desktop",
+        "files": {
+          "/usr/lib/cyberghost-vpn-gui": "../build/payload",
+          "/usr/libexec/cyberghost-vpn-gui/cyberghost-vpn-helper": "../build/payload/system/cyberghost-vpn-helper",
+          "/usr/share/polkit-1/actions/org.cgvpn.gui.policy": "../system/org.cgvpn.gui.policy",
+          "/usr/share/metainfo/org.cgvpn.gui.metainfo.xml": "../packaging/org.cgvpn.gui.metainfo.xml"
+        },
+        "postInstallScript": "../packaging/rpm/post",
+        "preRemoveScript": "../packaging/rpm/preun"
+      },
+      "pacman": {
+        "pkgname": "cyberghost-vpn-gui",
+        "depends": [
+          "openvpn",
+          "wireguard-tools",
+          "nftables",
+          "polkit",
+          "openssl",
+          "iproute2"
+        ],
+        "desktopTemplate": "../packaging/cyberghost-vpn-gui.desktop",
+        "files": {
+          "/usr/lib/cyberghost-vpn-gui": "../build/payload",
+          "/usr/libexec/cyberghost-vpn-gui/cyberghost-vpn-helper": "../build/payload/system/cyberghost-vpn-helper",
+          "/usr/share/polkit-1/actions/org.cgvpn.gui.policy": "../system/org.cgvpn.gui.policy"
+        },
+        "install": "../packaging/arch/cyberghost-vpn-gui.install"
+      },
+      "appimage": {
+        "bundleMediaFramework": false,
+        "files": {
+          "/usr/share/cyberghost-vpn-gui/payload.tar": "../build/payload.tar",
+          "/usr/share/cyberghost-vpn-gui/cli-version": "../build/cli-version"
+        }
+      }
+    }
+  }
+}
