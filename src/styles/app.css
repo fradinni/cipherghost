@@ -1660,6 +1660,13 @@ kbd {
   line-height: 1.4;
   color: var(--muted);
 }
+.link.danger-link {
+  color: var(--danger-text);
+}
+.link.danger-link:hover {
+  color: var(--danger-text);
+  text-decoration: underline;
+}
 .toast-region {
   position: fixed;
   left: 50%;

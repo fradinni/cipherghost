@@ -10,10 +10,13 @@ a new release, or lists the commits since the last release when it is empty.
 - Uninstall CipherGhost from **Settings → About**: removes the package through the
   distribution's package manager or, for the AppImage, the system components, menu
   integration and AppImage file itself. An optional checkbox removes settings and the VPN
-  login too. An uninstall manifest tracks files installed outside packages, and logs,
-  runtime state and leftover AppImage files are cleaned on every uninstall path.
+  login too; the autostart entry is always removed. It is also reachable from the setup
+  and login screens. An uninstall manifest tracks files installed outside packages, and
+  logs, runtime state and leftover AppImage files are cleaned on every uninstall path,
+  including old AppImage installations taken over by a package.
 - Uninstaller tests (`scripts/test-uninstall.sh`) run install/uninstall cycles in
-  disposable podman/docker containers and fail on any leftover file.
+  disposable, networkless podman/docker containers and fail on any leftover path, type,
+  mode or owner.
 
 ## [1.0.0] - 2026-12-30
 

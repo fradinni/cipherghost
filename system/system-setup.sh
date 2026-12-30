@@ -1,4 +1,5 @@
 #!/bin/bash
+# cipherghost-setup-api=2
 #
 # System setup of CipherGhost.
 #
@@ -43,7 +44,6 @@ MANIFEST="$STATE_DIR/installed-files"
 APPIMAGE_INSTALL="/opt/cipherghost"
 APPIMAGE_FILE="$APPIMAGE_INSTALL/CipherGhost.AppImage"
 SETUP_COPY=""
-vpn_stopped=0
 
 say() { printf '%s\n' "$*"; }
 step() { printf '@@STEP %s\n' "$*"; }
@@ -100,8 +100,8 @@ manifest_allowed() {
 		/usr/local/bin/cipherghost|\
 		/usr/share/polkit-1/actions/io.github.fradinni.cipherghost.policy|\
 		/usr/share/applications/cipherghost.desktop|\
-		/usr/share/icons/hicolor/*/apps/cipherghost.png|\
-		/usr/share/icons/hicolor/*/apps/cipherghost.svg|\
+		/usr/share/icons/hicolor|\
+		/usr/share/icons/hicolor/*|\
 		/opt/cipherghost|/opt/cipherghost/*)
 			return 0 ;;
 	esac
@@ -113,14 +113,14 @@ manifest_allowed() {
 # and removes the files.
 manifest_record() {
 	local path
-	if package_owned "$HELPER" || package_owned "$POLICY" || package_installed; then
-		return 0
-	fi
 	for path in "$@"; do
 		manifest_allowed "$path" || {
 			say "warning: not recording unexpected path in the uninstall manifest: $path"
 			continue
 		}
+		if package_owned "$path"; then
+			continue
+		fi
 		mkdir -p "$STATE_DIR" || return 1
 		chmod 755 "$STATE_DIR" || return 1
 		if [ ! -f "$MANIFEST" ]; then
@@ -177,27 +177,30 @@ manifest_cleanup() {
 # cleanup_legacy_appimage: removes the non-package files of installations made
 # before the uninstall manifest existed (the .installed-by-appimage marker).
 cleanup_legacy_appimage() {
-	local icon
-	if [ -f "$APPIMAGE_MARKER" ]; then
+	local icon desktop=/usr/share/applications/cipherghost.desktop
+	if [ -f "$APPIMAGE_MARKER" ] && ! package_owned "$HELPER" && ! package_owned "$POLICY"; then
 		step "Removing the privileged helper and polkit policy"
 		rm -f "$POLICY" "$HELPER" "$HELPER_DIR/system-setup.sh" "$APPIMAGE_MARKER" || return 1
 		rmdir "$HELPER_DIR" 2>/dev/null || true
 	fi
-	if [ -f "$APPIMAGE_FILE" ] && ! package_owned "$APPIMAGE_FILE"; then
+	if { [ -e "$APPIMAGE_FILE" ] || [ -L "$APPIMAGE_FILE" ]; } && ! package_owned "$APPIMAGE_FILE"; then
 		step "Removing the application menu entry"
 		rm -f "$APPIMAGE_FILE" || return 1
-		rmdir "$APPIMAGE_INSTALL" 2>/dev/null || true
-		rm -f /usr/share/applications/cipherghost.desktop || return 1
-		for icon in /usr/share/icons/hicolor/*/apps/cipherghost.png \
-			/usr/share/icons/hicolor/scalable/apps/cipherghost.svg; do
-			[ -L "$icon" ] || [ -f "$icon" ] || continue
-			package_owned "$icon" && continue
-			rm -f "$icon" || return 1
-		done
-		if [ -L /usr/local/bin/cipherghost ] &&
-			[ "$(readlink /usr/local/bin/cipherghost)" = "$APPIMAGE_FILE" ]; then
-			rm -f /usr/local/bin/cipherghost || return 1
-		fi
+	fi
+	rmdir "$APPIMAGE_INSTALL" 2>/dev/null || true
+	if { [ -f "$desktop" ] || [ -L "$desktop" ]; } && ! package_owned "$desktop"; then
+		rm -f "$desktop" || return 1
+	fi
+	for icon in /usr/share/icons/hicolor/*/apps/cipherghost.png \
+		/usr/share/icons/hicolor/scalable/apps/cipherghost.svg; do
+		[ -L "$icon" ] || [ -f "$icon" ] || continue
+		package_owned "$icon" && continue
+		rm -f "$icon" || return 1
+	done
+	if [ -L /usr/local/bin/cipherghost ] &&
+		[ "$(readlink /usr/local/bin/cipherghost)" = "$APPIMAGE_FILE" ] &&
+		! package_owned /usr/local/bin/cipherghost; then
+		rm -f /usr/local/bin/cipherghost || return 1
 	fi
 	return 0
 }
@@ -400,23 +403,29 @@ cli_tunnel_up() {
 # missing. Only used when the application is removed.
 stop_vpn() {
 	local t
-	[ "$vpn_stopped" = 1 ] && return 0
-	vpn_stopped=1
 	if cli_tunnel_up; then
 		step "Disconnecting the VPN"
 	fi
 	if [ -x "$HELPER" ]; then
-		env -u PKEXEC_UID -u SUDO_UID -u SUDO_GID -u SUDO_USER timeout 60 "$HELPER" disconnect >/dev/null 2>&1 ||
-			say "warning: the helper could not disconnect the VPN."
+		if ! env -u PKEXEC_UID -u SUDO_UID -u SUDO_GID -u SUDO_USER timeout 180 "$HELPER" disconnect >/dev/null 2>&1; then
+			if cli_tunnel_up; then
+				say "warning: the privileged helper could not disconnect the VPN."
+			fi
+		fi
 	elif [ -x "$CLI_DIR/cyberghostvpn" ] && cli_tunnel_up; then
-		USER=root timeout 60 "$CLI_DIR/cyberghostvpn" --stop >/dev/null 2>&1 || true
+		USER=root timeout 180 "$CLI_DIR/cyberghostvpn" --stop >/dev/null 2>&1 || true
+	fi
+	if cli_tunnel_up; then
+		say "error: a VPN tunnel is still active; keeping the VPN engine and kill switch state."
+		return 1
 	fi
 	if have nft; then
 		for t in cipherghost_killswitch cipherghost_v6guard; do
 			nft delete table inet "$t" >/dev/null 2>&1 || true
 		done
 	fi
-	rm -rf "$RUN_DIR" "$LOG_DIR"
+	rm -rf "$RUN_DIR" || return 1
+	return 0
 }
 
 # --------------------------------------------------------------------- CLI ---
@@ -491,7 +500,7 @@ install_cli() {
 	if [ -L "$CLI_LINK" ] || [ ! -e "$CLI_LINK" ]; then
 		ln -sfn "$CLI_DIR/cyberghostvpn" "$CLI_LINK" || return 1
 	fi
-	if [ -f "$MARKER" ]; then
+	if [ -f "$MARKER" ] && ! package_owned "$HELPER" && ! package_owned "$POLICY" && ! package_installed; then
 		manifest_record "$CLI_DIR" "$CLI_LINK" || return 1
 	fi
 	return 0
@@ -502,12 +511,12 @@ remove_cli() {
 		say "The VPN engine (official CLI) was not installed by this application; leaving it in place."
 		return 0
 	fi
-	stop_vpn
+	stop_vpn || return 1
 	step "Removing the VPN engine (official CLI)"
 	if [ -L "$CLI_LINK" ] && [ "$(readlink "$CLI_LINK")" = "$CLI_DIR/cyberghostvpn" ]; then
 		rm -f "$CLI_LINK" || return 1
 	fi
-	rm -rf "$CLI_DIR" || return 1
+	rm -rf "$CLI_DIR" "$LOG_DIR" || return 1
 }
 
 # ------------------------------------------------------------------ helper ---
@@ -516,6 +525,7 @@ install_helper() {
 	local src="$1/system"
 	if package_owned "$HELPER" || package_owned "$POLICY"; then
 		say "The helper and the polkit policy belong to an installed package; keeping them."
+		record_integration || return 1
 		return 0
 	fi
 	[ -f "$src/cipherghost-helper" ] || { say "Helper not found in $src"; return 1; }
@@ -545,7 +555,7 @@ remove_package() {
 			DEBIAN_FRONTEND=noninteractive apt-get remove -y cipherghost || return 1
 			;;
 		rhel)
-			dnf remove -y cipherghost || return 1
+			dnf remove -y --noautoremove cipherghost || return 1
 			;;
 		arch)
 			pacman -R --noconfirm cipherghost || return 1
@@ -563,19 +573,16 @@ remove_package() {
 uninstall_all() {
 	if package_owned "$HELPER" || package_owned "$POLICY" || package_installed; then
 		say "The helper and the polkit policy belong to an installed package; remove it with your package manager."
-		stop_vpn
-		remove_cli || return 1
-		manifest_cleanup || return 1
+		stop_vpn || return 1
 		return 0
 	fi
-	stop_vpn
+	stop_vpn || return 1
 	remove_cli || return 1
 	if [ -f "$MANIFEST" ]; then
 		step "Removing application files"
 		manifest_cleanup || return 1
-	else
-		cleanup_legacy_appimage || return 1
 	fi
+	cleanup_legacy_appimage || return 1
 	return 0
 }
 
@@ -585,21 +592,20 @@ uninstall_all() {
 # cleaned in both cases.
 uninstall_full() {
 	local was_packaged=0
-	stop_vpn
+	stop_vpn || return 1
 	if package_owned "$HELPER" || package_owned "$POLICY" || package_installed; then
 		was_packaged=1
 		remove_package || return 1
 	fi
-	stop_vpn
+	stop_vpn || return 1
 	remove_cli || return 1
 	if [ -f "$MANIFEST" ]; then
 		if [ "$was_packaged" -eq 0 ]; then
 			step "Removing application files"
 		fi
 		manifest_cleanup || return 1
-	elif [ "$was_packaged" -eq 0 ]; then
-		cleanup_legacy_appimage || return 1
 	fi
+	cleanup_legacy_appimage || return 1
 	return 0
 }
 
@@ -658,9 +664,10 @@ case "$cmd" in
 		;;
 	remove-cli)
 		require_root
-		stop_vpn
+		stop_vpn || fail "the VPN could not be disconnected"
 		remove_cli || fail "the VPN engine (official CLI) could not be removed"
 		manifest_cleanup || fail "the leftover application files could not be removed"
+		cleanup_legacy_appimage || fail "the leftover application files could not be removed"
 		printf '@@RESULT ok\n'
 		;;
 	uninstall-all)

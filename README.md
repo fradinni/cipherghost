@@ -103,8 +103,10 @@ components** and enter your password once. It sets up what a VPN needs on Linux
 distribution package it delegates the removal to your package manager (never touching the
 package database directly); for the AppImage it removes the system components, the menu
 entry and the AppImage file itself, then closes. A checkbox also removes your settings,
-cache and VPN login (`~/.cyberghost`); leave it unticked to keep them. Shared distribution
-packages such as OpenVPN, WireGuard tools and nftables are left installed.
+cache and VPN login (`~/.cyberghost`); leave it unticked to keep them. The autostart entry
+is always removed. Shared distribution packages such as OpenVPN, WireGuard tools and
+nftables are left installed. On the setup and login screens, **Uninstall CipherGhost** is
+also available at the bottom.
 
 ## ❓ FAQ
 

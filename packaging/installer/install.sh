@@ -107,6 +107,24 @@ refresh_caches() {
 	fi
 }
 
+# manifest_add PATH...: records directories created by this installer so the
+# uninstaller can remove them once empty (same manifest as system-setup.sh).
+manifest_add() {
+	local path
+	mkdir -p /var/lib/cipherghost || return 1
+	chmod 755 /var/lib/cipherghost || return 1
+	if [ ! -f /var/lib/cipherghost/installed-files ]; then
+		: > /var/lib/cipherghost/installed-files || return 1
+		chmod 644 /var/lib/cipherghost/installed-files || return 1
+	fi
+	for path in "$@"; do
+		[ -n "$path" ] || continue
+		if ! grep -qxF -- "$path" /var/lib/cipherghost/installed-files 2>/dev/null; then
+			printf '%s\n' "$path" >> /var/lib/cipherghost/installed-files || return 1
+		fi
+	done
+}
+
 install_appimage() {
 	local image root icon size payload
 	image=$(pkg 'CipherGhost-*.AppImage')
@@ -122,8 +140,19 @@ install_appimage() {
 	for icon in "$root$ICONS"/*/apps/"$APP.png" "$root$ICONS/scalable/apps/$APP.svg"; do
 		[ -f "$icon" ] || continue
 		size=$(basename "$(dirname "$(dirname "$icon")")")
-		install -Dm0644 "$icon" "$ICONS/$size/apps/$(basename "$icon")"
+		target="$ICONS/$size/apps/$(basename "$icon")"
+		created=()
+		dir=$(dirname "$target")
+		while [ ! -d "$dir" ]; do
+			created+=("$dir")
+			dir=$(dirname "$dir")
+		done
+		install -Dm0644 "$icon" "$target" || return 1
+		if [ "${#created[@]}" -gt 0 ]; then
+			manifest_add "${created[@]}" || die "cannot record the icon directories"
+		fi
 	done
+	manifest_add "$OPT" "$OPT/$IMAGE" || return 1
 	cat > /usr/share/applications/$APP.desktop <<EOF
 [Desktop Entry]
 Type=Application
@@ -151,56 +180,91 @@ EOF
 }
 
 uninstall() {
-	local script="" s
+	local script="" old_script="" s
 	say "Removing CipherGhost"
 	for s in /usr/libexec/$APP/system-setup.sh /usr/lib/$APP/system/system-setup.sh; do
-		if [ -f "$s" ]; then
+		[ -f "$s" ] || continue
+		if grep -q '^# cipherghost-setup-api=2$' "$s" 2>/dev/null; then
 			script=$s
 			break
 		fi
+		[ -n "$old_script" ] || old_script=$s
 	done
 	if [ -n "$script" ]; then
 		run_setup "$script" uninstall || die "the application could not be removed (see the messages above)"
 		refresh_caches
 	else
-		# Fallback for an incomplete installation without system-setup.sh.
+		# Older installations: run the old component cleanup when available,
+		# then remove the package or the AppImage integration.
+		if [ -n "$old_script" ]; then
+			run_setup "$old_script" uninstall-all ||
+				die "the system components could not be removed (see the messages above)"
+		fi
 		if package_installed; then
 			case "$family" in
 				debian) apt-get remove -y $APP ;;
-				rhel) dnf remove -y $APP ;;
+				rhel) dnf remove -y --noautoremove $APP ;;
 				suse) zypper --non-interactive remove $APP ;;
 				arch) pacman -R --noconfirm $APP ;;
 			esac || die "the $APP package could not be removed"
 		fi
+		if [ -f /usr/local/cyberghost/.installed-by-cipherghost ]; then
+			stop_fallback_cli || die "the VPN tunnel could not be stopped; nothing was removed"
+		fi
 		if [ -d "$OPT" ]; then
 			rm -rf "$OPT"
 			[ -L /usr/local/bin/$APP ] && rm -f /usr/local/bin/$APP
-			# the desktop entry and icons of the AppImage installation, unless a
-			# package (installed again since) owns them now
-			if ! package_installed; then
-				rm -f /usr/share/applications/$APP.desktop "$ICONS"/*/apps/$APP.png "$ICONS"/scalable/apps/$APP.svg
-				refresh_caches
+		fi
+		# the desktop entry and icons of the AppImage installation, unless a
+		# package (installed again since) owns them now
+		if ! package_installed; then
+			rm -f /usr/share/applications/$APP.desktop "$ICONS"/*/apps/$APP.png "$ICONS"/scalable/apps/$APP.svg
+		fi
+		if ! package_installed; then
+			rm -f /usr/share/polkit-1/actions/io.github.fradinni.cipherghost.policy
+			if [ -f /usr/libexec/$APP/.installed-by-appimage ]; then
+				rm -rf /usr/libexec/$APP
 			fi
 		fi
-		if [ -f /usr/local/cyberghost/.installed-by-cipherghost ]; then
-			stop_fallback_cli
-		fi
-		rm -f /usr/share/polkit-1/actions/io.github.fradinni.cipherghost.policy
-		if ! package_installed && [ -f /usr/libexec/$APP/.installed-by-appimage ]; then
-			rm -rf /usr/libexec/$APP
-		fi
 		rm -rf /run/$APP /var/log/cyberghost /var/lib/cipherghost
+		refresh_caches
 	fi
 	say "Done. Your VPN login (~/.cyberghost) was kept."
 }
 
+# True when a tunnel of the CLI is still up (WireGuard interface or OpenVPN
+# started on the CLI configuration).
+fallback_tunnel_up() {
+	local p comm
+	[ -e /sys/class/net/cyberghost ] && return 0
+	for p in /proc/[0-9]*; do
+		comm=""
+		read -r comm < "$p/comm" 2>/dev/null || continue
+		[ "$comm" = openvpn ] || continue
+		case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in
+			*"/usr/local/cyberghost/openvpn"*) return 0 ;;
+		esac
+	done
+	return 1
+}
+
 stop_fallback_cli() {
+	if [ -x /usr/libexec/$APP/cipherghost-helper ]; then
+		env -u PKEXEC_UID -u SUDO_UID -u SUDO_GID -u SUDO_USER timeout 180 \
+			/usr/libexec/$APP/cipherghost-helper disconnect >/dev/null 2>&1 || true
+	elif [ -x /usr/local/cyberghost/cyberghostvpn ]; then
+		USER=root timeout 180 /usr/local/cyberghost/cyberghostvpn --stop >/dev/null 2>&1 || true
+	fi
+	if fallback_tunnel_up; then
+		printf '\033[1;31merror:\033[0m a VPN tunnel is still active; nothing was removed.\n' >&2
+		return 1
+	fi
 	if command -v nft >/dev/null 2>&1; then
 		nft delete table inet cipherghost_killswitch >/dev/null 2>&1 || true
 		nft delete table inet cipherghost_v6guard >/dev/null 2>&1 || true
 	fi
 	rm -f /usr/bin/cyberghostvpn
-	rm -rf /usr/local/cyberghost
+	rm -rf /usr/local/cyberghost /var/log/cyberghost
 }
 
 if [ "$mode" = uninstall ]; then
