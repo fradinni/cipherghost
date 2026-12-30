@@ -70,8 +70,8 @@ cat <<EOF
 | \`$ARCH\` | Arch Linux, Manjaro, EndeavourOS |
 | \`$TAR\` | The same packages plus \`install.sh\`, as a plain archive |
 
-x86_64 only, glibc 2.35 or newer (Ubuntu 22.04 and every current Fedora, Debian, Arch or
-openSUSE release).
+x86_64 only, glibc 2.35 or newer (Ubuntu 22.04 and every current Fedora, Debian or Arch
+release). openSUSE is not supported yet.
 
 ## Install
 

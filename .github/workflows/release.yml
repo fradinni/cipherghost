@@ -102,6 +102,9 @@ jobs:
           sha256sum -c SHA256SUMS
           cat BUILDINFO
 
+      - name: Test the uninstaller in containers
+        run: bash scripts/test-uninstall.sh
+
       - name: Release notes
         run: bash scripts/release-notes.sh "$VERSION" release > build/release-notes.md
 

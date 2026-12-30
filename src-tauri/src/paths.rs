@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 pub const HELPER_PATH: &str = "/usr/libexec/cipherghost/cipherghost-helper";
 pub const POLICY_PATH: &str = "/usr/share/polkit-1/actions/io.github.fradinni.cipherghost.policy";
 pub const SETUP_SCRIPT: &str = "/usr/libexec/cipherghost/system-setup.sh";
+pub const LIB_SETUP_SCRIPT: &str = "/usr/lib/cipherghost/system/system-setup.sh";
 pub const CLI_DIR: &str = "/usr/local/cyberghost";
 pub const CLI_PATH: &str = "/usr/local/cyberghost/cyberghostvpn";
 pub const KS_MARKER: &str = "/run/cipherghost/killswitch";

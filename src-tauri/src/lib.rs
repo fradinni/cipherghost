@@ -8,6 +8,7 @@ mod settings;
 mod system;
 mod tray;
 mod tunnel;
+mod uninstall;
 mod vpn;
 mod wifi;
 
@@ -107,9 +108,48 @@ async fn run_system_setup(app: AppHandle) -> Result<OperationResult, String> {
     Ok(OperationResult { ok: outcome.ok, message: outcome.message, log: outcome.log })
 }
 
+fn cleanup_before_exit(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.remove_data_on_exit.load(Ordering::SeqCst) {
+        let _ = crate::uninstall::cleanup_user_data();
+    }
+}
+
 #[tauri::command]
-async fn run_system_uninstall(app: AppHandle) -> Result<OperationResult, String> {
-    let outcome = system::run_uninstall(progress_emitter(&app, "setup-progress")).await?;
+async fn run_system_uninstall(app: AppHandle, remove_data: bool) -> Result<OperationResult, String> {
+    let state = app.state::<AppState>();
+    // Stop the monitor from reconnecting while the tunnel is being removed,
+    // and restore the state if the uninstall does not happen after all.
+    let was_quitting = state.quitting.swap(true, Ordering::SeqCst);
+    let was_user_disconnect = state.user_disconnect.swap(true, Ordering::SeqCst);
+    state.cancel_reconnect();
+    let result = system::run_uninstall(progress_emitter(&app, "setup-progress"), remove_data).await;
+    let outcome = match result {
+        Ok(outcome) if outcome.ok => {
+            if remove_data {
+                state.remove_data_on_exit.store(true, Ordering::SeqCst);
+            }
+            let close_app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                let st = close_app.state::<AppState>();
+                cleanup_before_exit(&close_app);
+                st.quitting.store(true, Ordering::SeqCst);
+                close_app.exit(0);
+            });
+            outcome
+        }
+        Ok(outcome) => {
+            state.quitting.store(was_quitting, Ordering::SeqCst);
+            state.user_disconnect.store(was_user_disconnect, Ordering::SeqCst);
+            outcome
+        }
+        Err(e) => {
+            state.quitting.store(was_quitting, Ordering::SeqCst);
+            state.user_disconnect.store(was_user_disconnect, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
     Ok(OperationResult { ok: outcome.ok, message: outcome.message, log: outcome.log })
 }
 
@@ -338,6 +378,7 @@ async fn quit_app(app: AppHandle, disconnect: bool) -> Result<(), String> {
         ensure_disconnected(&app).await?;
     }
     app.state::<AppState>().quitting.store(true, Ordering::SeqCst);
+    cleanup_before_exit(&app);
     app.exit(0);
     Ok(())
 }
@@ -357,6 +398,7 @@ pub fn request_quit(app: &AppHandle) {
     let phase = state.status.lock().unwrap().phase;
     if phase == Phase::Disconnected {
         state.quitting.store(true, Ordering::SeqCst);
+        cleanup_before_exit(app);
         app.exit(0);
         return;
     }
@@ -408,6 +450,7 @@ pub fn run() {
                 let app = window.app_handle();
                 let state = app.state::<AppState>();
                 if state.quitting.load(Ordering::SeqCst) {
+                    cleanup_before_exit(app);
                     return;
                 }
                 api.prevent_close();

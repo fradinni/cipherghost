@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errorText, LINKS, on, type ProgressEvent } from "../lib/api";
 import { useStore } from "../lib/store";
 import { Banner, Spinner } from "./Common";
+import { UninstallDialog } from "./Uninstall";
 import { Ghost, Icon } from "./Icons";
 import { APP_NAME, APP_TAGLINE } from "../lib/brand";
 
@@ -89,6 +90,7 @@ export function SetupScreen({ onContinue }: { onContinue: () => void }) {
   const store = useStore();
   const env = store.env!;
   const [done, setDone] = useState(false);
+  const [uninstallOpen, setUninstallOpen] = useState(false);
 
   const items: { ok: boolean; label: string; detail: string }[] = [
     {
@@ -148,8 +150,12 @@ export function SetupScreen({ onContinue }: { onContinue: () => void }) {
               Skip for now
             </button>
           )}
+          <button type="button" className="link danger-link" onClick={() => setUninstallOpen(true)}>
+            Uninstall CipherGhost
+          </button>
         </div>
       </div>
+      {uninstallOpen && <UninstallDialog onClose={() => setUninstallOpen(false)} />}
     </div>
   );
 }
@@ -163,6 +169,7 @@ export function LoginScreen({ onRunSetup }: { onRunSetup: () => void }) {
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [uninstallOpen, setUninstallOpen] = useState(false);
 
   useEffect(() => {
     const sub = on<ProgressEvent>("login-progress", (e) => e.kind === "step" && setStep(e.text));
@@ -259,7 +266,11 @@ export function LoginScreen({ onRunSetup }: { onRunSetup: () => void }) {
             Get one
           </button>
         </p>
+        <button type="button" className="link danger-link onboard-small" onClick={() => setUninstallOpen(true)}>
+          Uninstall CipherGhost
+        </button>
       </form>
+      {uninstallOpen && <UninstallDialog onClose={() => setUninstallOpen(false)} />}
     </div>
   );
 }

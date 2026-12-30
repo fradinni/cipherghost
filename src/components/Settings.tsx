@@ -5,6 +5,7 @@ import type { Settings } from "../lib/types";
 import { Banner, FieldLabel, Modal, Spinner, Toggle } from "./Common";
 import { Icon } from "./Icons";
 import { SetupRunner } from "./Setup";
+import { UninstallDialog } from "./Uninstall";
 import { APP_NAME, APP_TAGLINE } from "../lib/brand";
 
 export type SettingsSection = "general" | "vpn" | "privacy" | "rules" | "account" | "help";
@@ -418,32 +419,11 @@ function Help() {
   const [log, setLog] = useState<string | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupRunning, setSetupRunning] = useState(false);
-  const [removeAsk, setRemoveAsk] = useState(false);
-  const [removing, setRemoving] = useState(false);
-  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [uninstallOpen, setUninstallOpen] = useState(false);
 
   useEffect(() => {
     refreshEnv();
   }, [refreshEnv]);
-
-  const remove = async () => {
-    setRemoving(true);
-    setRemoveError(null);
-    try {
-      const r = await api.runSystemUninstall();
-      if (r.ok) {
-        setRemoveAsk(false);
-        setToast("System components removed.");
-      } else {
-        setRemoveError(r.message ?? "Removal failed.");
-      }
-    } catch (e) {
-      setRemoveError(errorText(e));
-    } finally {
-      setRemoving(false);
-      refreshEnv();
-    }
-  };
 
   const showLogs = async () => {
     try {
@@ -499,11 +479,9 @@ function Help() {
         <button className="btn outline" onClick={() => setSetupOpen(true)} disabled={!env?.payloadAvailable}>
           <Icon.Refresh size={16} /> {env?.needsSetup || env?.cliUpdateAvailable ? "Install components" : "Repair installation"}
         </button>
-        {env?.isAppimage && env.helperInstalled && (
-          <button className="btn outline" disabled={removing} onClick={() => setRemoveAsk(true)}>
-            Remove system components
-          </button>
-        )}
+        <button className="btn danger" onClick={() => setUninstallOpen(true)}>
+          Uninstall CipherGhost
+        </button>
       </div>
       {setupOpen && (
         <Modal
@@ -518,41 +496,7 @@ function Help() {
           <SetupRunner onRunningChange={setSetupRunning} />
         </Modal>
       )}
-      {removeAsk && (
-        <Modal
-          title="Remove system components?"
-          onClose={
-            removing
-              ? undefined
-              : () => {
-                  setRemoveAsk(false);
-                  setRemoveError(null);
-                }
-          }
-          actions={
-            <>
-              <button
-                className="btn outline"
-                disabled={removing}
-                onClick={() => {
-                  setRemoveAsk(false);
-                  setRemoveError(null);
-                }}
-              >
-                Cancel
-              </button>
-              <button className="btn danger" disabled={removing} onClick={remove}>
-                {removing && <Spinner size={14} />} Remove
-              </button>
-            </>
-          }
-        >
-          This removes the privileged helper, the polkit policy and the VPN engine installed by this app. The VPN will be
-          disconnected and the kill switch turned off. You need your administrator password. Distribution packages such as OpenVPN stay
-          installed.
-          {removeError && <Banner kind="error">{removeError}</Banner>}
-        </Modal>
-      )}
+      {uninstallOpen && <UninstallDialog onClose={() => setUninstallOpen(false)} />}
 
       <h3 className="settings-group">Support</h3>
       <div className="button-row">

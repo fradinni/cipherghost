@@ -77,6 +77,9 @@ pub struct AppState {
     /// Last tray state handed to the main thread.
     pub tray_key: Mutex<String>,
     pub quitting: AtomicBool,
+    /// Set after choosing to remove user data during uninstall; cleaned once
+    /// more just before the process exits so background tasks cannot recreate it.
+    pub remove_data_on_exit: AtomicBool,
     pub last_wifi: Mutex<Option<String>>,
     sample: Mutex<Option<Sample>>,
     /// Bumped to cancel a pending automatic reconnection.
@@ -104,6 +107,7 @@ impl AppState {
             tray_available: AtomicBool::new(false),
             tray_key: Mutex::new(String::new()),
             quitting: AtomicBool::new(false),
+            remove_data_on_exit: AtomicBool::new(false),
             last_wifi: Mutex::new(None),
             sample: Mutex::new(None),
             reconnect_gen: AtomicU64::new(0),
@@ -122,7 +126,7 @@ impl AppState {
         self.status.lock().unwrap().clone()
     }
 
-    fn cancel_reconnect(&self) {
+    pub(crate) fn cancel_reconnect(&self) {
         self.reconnect_gen.fetch_add(1, Ordering::SeqCst);
     }
 }

@@ -58,7 +58,7 @@
 ## 📦 Install
 
 You need a CyberGhost VPN subscription and a 64-bit (x86_64) Linux: Ubuntu 22.04 or
-newer, or any current Debian, Fedora, Arch or openSUSE release.
+newer, or any current Debian, Fedora or Arch release. openSUSE is not supported yet.
 
 **The easy way:** the universal installer picks the right package for your distribution.
 
@@ -94,10 +94,19 @@ components** and enter your password once. It sets up what a VPN needs on Linux
 | Installed with | Remove with |
 |---|---|
 | The universal installer | `./CipherGhost-1.0.0-linux-x86_64-setup.run --uninstall` |
-| `.deb` | `sudo apt remove cipherghost` |
-| `.rpm` | `sudo dnf remove cipherghost` |
-| Arch package | `sudo pacman -R cipherghost` |
-| AppImage | **Settings → About → Remove system components**, then delete the file |
+| `.deb` | `sudo apt remove cipherghost`, or your software center |
+| `.rpm` | `sudo dnf remove cipherghost`, or your software center |
+| Arch package | `sudo pacman -R cipherghost`, or your software center |
+| AppImage | **Settings → About → Uninstall CipherGhost** |
+
+**Settings → About → Uninstall CipherGhost** works for every installation type. For a
+distribution package it delegates the removal to your package manager (never touching the
+package database directly); for the AppImage it removes the system components, the menu
+entry and the AppImage file itself, then closes. A checkbox also removes your settings,
+cache and VPN login (`~/.cyberghost`); leave it unticked to keep them. The autostart entry
+is always removed. Shared distribution packages such as OpenVPN, WireGuard tools and
+nftables are left installed. On the setup and login screens, **Uninstall CipherGhost** is
+also available at the bottom.
 
 ## ❓ FAQ
 

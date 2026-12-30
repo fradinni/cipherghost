@@ -209,12 +209,12 @@ fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Runs the bundled system-setup.sh as root.
+/// Copies the bundled payload into a private temporary directory and returns
+/// the path of its system-setup.sh.
 ///
 /// The AppImage is a FUSE mount that root cannot read, so the payload is first
 /// copied to a private temporary directory (root can read it despite 0700).
-pub async fn run_setup(on_event: impl FnMut(HelperEvent) + Send) -> Result<HelperOutcome, String> {
-    let bash = bash_path()?;
+async fn stage_setup_script() -> Result<(Staging, PathBuf), String> {
     let staging = make_staging()?;
     if let Some(payload) = paths::payload_dir() {
         let dst = staging.0.clone();
@@ -238,34 +238,202 @@ pub async fn run_setup(on_event: impl FnMut(HelperEvent) + Send) -> Result<Helpe
     } else {
         return Err("The installation files are missing from this build.".into());
     }
-
     let script = staging.0.join("system/system-setup.sh");
     if !fs::symlink_metadata(&script).is_ok_and(|m| m.file_type().is_file()) {
         return Err("The setup script is missing from the installation files.".into());
     }
+    Ok((staging, script))
+}
+
+/// Root-only shell wrapper that copies the user-owned setup payload into a
+/// private root directory, verifies it has no links or special files, then
+/// runs the root-owned copy. This keeps root from ever reading or executing a
+/// script that the unprivileged user can still modify.
+const SECURE_SETUP_WRAPPER: &str = r#"set -eu
+umask 022
+src=$1
+cmd=$2
+[ -d "$src" ] || { echo "setup payload directory not found" >&2; exit 1; }
+odd=$(find "$src" \( \( ! -type f ! -type d \) -o \( -type f -links +1 \) \) -print -quit 2>/dev/null) || { echo "cannot read the setup payload" >&2; exit 1; }
+[ -z "$odd" ] || { echo "the setup payload contains a link or special file: $odd" >&2; exit 1; }
+dir=$(mktemp -d /run/cipherghost-setup.XXXXXX 2>/dev/null || mktemp -d /tmp/cipherghost-setup.XXXXXX) || { echo "cannot create a temporary directory" >&2; exit 1; }
+trap 'rm -rf -- "$dir"' EXIT HUP INT TERM
+chown root:root "$dir" || exit 1
+chmod 700 "$dir" || exit 1
+cp -a --no-preserve=ownership "$src/." "$dir/" || exit 1
+chown -R root:root "$dir" || exit 1
+chmod -R go-w "$dir" || exit 1
+chmod 700 "$dir" || exit 1
+odd=$(find "$dir" \( \( ! -type f ! -type d \) -o \( -type f -links +1 \) \) -print -quit 2>/dev/null) || exit 1
+[ -z "$odd" ] || { echo "the setup payload changed while it was copied: $odd" >&2; exit 1; }
+[ -f "$dir/system/system-setup.sh" ] || { echo "the setup script is missing from the setup payload" >&2; exit 1; }
+/bin/bash "$dir/system/system-setup.sh" "$cmd" "$dir"
+"#;
+
+async fn run_payload_as_root(
+    bash: &Path,
+    payload_dir: &Path,
+    command: &str,
+    on_event: impl FnMut(HelperEvent) + Send,
+) -> Result<HelperOutcome, String> {
+    let args: Vec<String> = vec![
+        "-c".into(),
+        SECURE_SETUP_WRAPPER.into(),
+        "cipherghost-setup".into(),
+        payload_dir.to_string_lossy().into_owned(),
+        command.into(),
+    ];
+    helper::run_privileged(&bash.to_string_lossy(), &args, None, helper::SETUP_TIMEOUT, on_event).await
+}
+
+/// Runs the bundled system-setup.sh as root.
+pub async fn run_setup(on_event: impl FnMut(HelperEvent) + Send) -> Result<HelperOutcome, String> {
+    let bash = bash_path()?;
+    let (staging, _) = stage_setup_script().await?;
     // Distribution packages own the helper and the policy: only install the
     // dependencies and the CLI then. The AppImage installs everything.
     let packaged = !paths::is_appimage() && helper::helper_available() && Path::new(paths::POLICY_PATH).exists();
     let command = if packaged { "install-packaged" } else { "install-all" };
-    let args: Vec<String> = vec![
-        script.to_string_lossy().into(),
-        command.into(),
-        staging.0.to_string_lossy().into(),
-    ];
-    let result = helper::run_privileged(&bash.to_string_lossy(), &args, None, helper::SETUP_TIMEOUT, on_event).await;
+    let result = run_payload_as_root(&bash, &staging.0, command, on_event).await;
     drop(staging);
     result
 }
 
-/// Removes the components installed by the AppImage setup.
-pub async fn run_uninstall(on_event: impl FnMut(HelperEvent) + Send) -> Result<HelperOutcome, String> {
-    let script = Path::new(paths::SETUP_SCRIPT);
-    if !script.exists() {
-        return Err("Nothing to remove: the system components were installed by a package. Use your package manager.".into());
+fn trusted_root_path(path: &Path) -> bool {
+    use std::path::Component;
+    if !path.is_absolute() {
+        return false;
     }
-    let bash = bash_path()?;
-    let args = vec![script.to_string_lossy().to_string(), "uninstall-all".to_string()];
-    helper::run_privileged(&bash.to_string_lossy(), &args, None, helper::SETUP_TIMEOUT, on_event).await
+    let mut cur = PathBuf::from("/");
+    match fs::symlink_metadata("/") {
+        Ok(m) if m.uid() == 0 && m.mode() & 0o022 == 0 => {}
+        _ => return false,
+    }
+    for component in path.components() {
+        match component {
+            Component::RootDir => continue,
+            Component::Normal(part) => cur.push(part),
+            _ => return false,
+        }
+        let meta = match fs::symlink_metadata(&cur) {
+            Ok(m) => m,
+            Err(_) => return false,
+        };
+        if meta.file_type().is_symlink() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+            return false;
+        }
+        if cur == path {
+            return meta.file_type().is_file() && meta.mode() & 0o111 != 0;
+        }
+        if !meta.is_dir() {
+            return false;
+        }
+    }
+    false
+}
+
+fn script_has_api2(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| text.lines().any(|l| l == "# cipherghost-setup-api=2"))
+}
+
+/// True when the uninstaller has components CipherGhost installed to remove.
+fn system_cleanup_needed() -> bool {
+    let marker = Path::new(paths::CLI_DIR).join(".installed-by-cipherghost");
+    [
+        paths::HELPER_PATH,
+        paths::POLICY_PATH,
+        paths::LIB_SETUP_SCRIPT,
+        "/usr/libexec/cipherghost/system-setup.sh",
+        "/var/lib/cipherghost/installed-files",
+        "/opt/cipherghost",
+    ]
+    .iter()
+    .any(|p| fs::symlink_metadata(p).is_ok())
+        || fs::symlink_metadata(&marker).is_ok_and(|m| m.file_type().is_file())
+}
+
+enum RootAction {
+    Direct(PathBuf, &'static str),
+    Payload(Staging, &'static str),
+}
+
+/// Chooses how to run the root uninstall: a root-owned installed script when
+/// it supports the current uninstall command, otherwise a verified copy of
+/// the bundled payload made by the fixed root wrapper. Never executes a
+/// user-writable script directly.
+async fn uninstall_action() -> Result<RootAction, String> {
+    let mut old: Option<PathBuf> = None;
+    for p in [paths::SETUP_SCRIPT, paths::LIB_SETUP_SCRIPT] {
+        let path = PathBuf::from(p);
+        if trusted_root_path(&path) {
+            if script_has_api2(&path) {
+                return Ok(RootAction::Direct(path, "uninstall"));
+            }
+            if old.is_none() {
+                old = Some(path);
+            }
+        }
+    }
+    if let Ok((staging, script)) = stage_setup_script().await {
+        if script_has_api2(&script) {
+            return Ok(RootAction::Payload(staging, "uninstall"));
+        }
+    }
+    if paths::is_appimage() {
+        if let Some(path) = old {
+            return Ok(RootAction::Direct(path, "uninstall-all"));
+        }
+    }
+    Err("The uninstallation files are missing or not trusted. Update the application or remove it with your package manager.".into())
+}
+
+/// Removes the application: the distributed package through its package
+/// manager, or the AppImage components, and optionally the user's settings,
+/// login and the AppImage file itself.
+pub async fn run_uninstall(
+    on_event: impl FnMut(HelperEvent) + Send,
+    remove_data: bool,
+) -> Result<HelperOutcome, String> {
+    let mut outcome = if system_cleanup_needed() {
+        let bash = bash_path()?;
+        let action = uninstall_action().await?;
+        let result = match action {
+            RootAction::Direct(script, command) => {
+                let args = vec![script.to_string_lossy().into_owned(), command.to_string()];
+                helper::run_privileged(&bash.to_string_lossy(), &args, None, helper::SETUP_TIMEOUT, on_event).await?
+            }
+            RootAction::Payload(staging, command) => {
+                let result = run_payload_as_root(&bash, &staging.0, command, on_event).await?;
+                drop(staging);
+                result
+            }
+        };
+        result
+    } else {
+        HelperOutcome { ok: true, log: vec!["No system components to remove.".into()], ..HelperOutcome::default() }
+    };
+
+    if outcome.ok {
+        let mut errors = Vec::new();
+        if let Err(e) = crate::uninstall::remove_autostart() {
+            errors.push(e);
+        }
+        if remove_data {
+            if let Err(e) = crate::uninstall::cleanup_user_data() {
+                errors.push(e);
+            }
+        }
+        if paths::is_appimage() {
+            if let Err(e) = crate::uninstall::remove_appimage() {
+                errors.push(e);
+            }
+        }
+        if !errors.is_empty() {
+            outcome.ok = false;
+            outcome.message = Some(errors.join(" "));
+        }
+    }
+    Ok(outcome)
 }
 
 /// Quotes one argument of a desktop file `Exec` key: the argument is put in
@@ -411,5 +579,35 @@ mod tests {
         assert!(copy_dir(&src, &path.join("dst2")).unwrap_err().to_string().contains("symbolic link"));
         drop(staging);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn secure_setup_wrapper_is_valid_shell() {
+        let dir = std::env::temp_dir().join(format!("cipherghost-wrapper-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("wrapper.sh");
+        fs::write(&script, SECURE_SETUP_WRAPPER).unwrap();
+        let status = std::process::Command::new("/bin/bash")
+            .arg("-n")
+            .arg(&script)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recognizes_api2_and_refuses_user_owned_scripts() {
+        let dir = std::env::temp_dir().join(format!("cipherghost-api-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("system-setup.sh");
+        fs::write(&script, "#!/bin/bash\n# cipherghost-setup-api=2\nexit 0\n").unwrap();
+        assert!(script_has_api2(&script));
+        assert!(!trusted_root_path(&script));
+        fs::write(&script, "#!/bin/bash\nexit 0\n").unwrap();
+        assert!(!script_has_api2(&script));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

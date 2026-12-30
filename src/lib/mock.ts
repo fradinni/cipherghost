@@ -303,7 +303,10 @@ export function installMock() {
           return { ok: true, message: null, log: [] };
         case "run_system_uninstall":
           if (status.phase !== "disconnected") await disconnect();
-          await systemTask([["Removing the privileged helper and polkit policy", "removed /usr/libexec/cipherghost"]]);
+          await systemTask([
+            ["Removing the CipherGhost package", "removed the application and its components"],
+            ...(a.removeData ? [["Removing settings and VPN login", "removed ~/.cyberghost and ~/.config/cipherghost"] as [string, string]] : []),
+          ]);
           installed = false;
           return { ok: true, message: null, log: [] };
         case "list_countries":
