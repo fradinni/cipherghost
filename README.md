@@ -30,14 +30,22 @@ clients (CyberGhost 8). It wraps the official **CyberGhost Linux CLI 1.6.0**, wh
 - **Protocols**: Automatic (WireGuard® with an OpenVPN fallback), WireGuard® only, or
   OpenVPN over UDP or TCP.
 - **Automatic kill switch** (nftables). If the tunnel drops, all traffic is blocked; the
-  app offers "Reconnect" or "Unblock connection". There is an option to allow LAN access.
+  app offers "Reconnect" or "Unblock connection". Traffic stays blocked while it
+  reconnects: only root-owned processes (the CLI, OpenVPN, WireGuard) and the local DNS
+  resolver can get out. Forwarded traffic (containers, VMs, hotspot clients) is covered
+  too. There is an option to allow LAN access; DNS queries to LAN resolvers stay blocked
+  even then.
+- **IPv6 leak protection**: while connected, IPv6 traffic outside the tunnel is rejected
+  (the CyberGhost tunnels are IPv4 only).
 - **Smart rules**:
   - Connect on launch, to the best, last or selected location, with an optional delay.
-  - Reconnect automatically when the connection drops.
+  - Reconnect automatically when the connection drops or a WireGuard tunnel stops
+    responding: up to 4 attempts (after 3, 10, 30 and 60 s), only while a network is
+    available.
   - Connect when you join an unsecured Wi-Fi (through NetworkManager).
 - **Tray icon** with a different icon for connected, connecting, disconnected and blocked
-  (kill switch). Its menu lets you connect, disconnect, open the window or settings, and
-  quit.
+  (kill switch). Its menu lets you connect, disconnect, unblock the internet when the kill
+  switch blocks it, open the window or settings, and quit.
 - **Desktop notifications** when the VPN connects, disconnects or drops. Closing the
   window keeps the app in the tray; quitting while connected asks whether to disconnect.
 - **Launch at login**, optionally minimized. You can choose a dark or light theme (as on
@@ -71,6 +79,16 @@ sudo pacman -U cyberghost-vpn-gui-1.0.0-1-x86_64.pkg.tar.zst # Arch
 
 # Or the AppImage
 chmod +x CyberGhost_VPN-1.0.0-x86_64.AppImage && ./CyberGhost_VPN-1.0.0-x86_64.AppImage
+```
+
+The installer also takes `--help`. On Arch, if you ran the AppImage setup before, pacman
+refuses to overwrite the helper and polkit policy it installed. The universal installer
+handles this; by hand:
+
+```bash
+sudo pacman -U --overwrite '/usr/libexec/cyberghost-vpn-gui/*' \
+  --overwrite /usr/share/polkit-1/actions/org.cgvpn.gui.policy \
+  cyberghost-vpn-gui-1.0.0-1-x86_64.pkg.tar.zst
 ```
 
 The packages pull in `openvpn`, `wireguard-tools`, `nftables` and `polkit` through your
@@ -112,8 +130,20 @@ components** undoes it.
             ├─ validates every argument (country, city, server, service, protocol)
             ├─ runs /usr/local/cyberghost/cyberghostvpn on a pty (live progress)
             │    with SUDO_USER/SUDO_UID set, as the CLI expects
-            └─ applies or removes the nftables kill switch (table inet cgvpn_killswitch)
+            ├─ applies or removes the nftables kill switch (table inet cgvpn_killswitch)
+            │    and the IPv6 guard (table inet cgvpn_v6guard)
+            └─ one operation at a time (lock in /run/cyberghost-vpn-gui); a disconnect
+                 cancels a running connect
 ```
+
+The kill switch has three states, each loaded atomically with one `nft -f`:
+
+- **connecting**: everything is dropped except root-owned sockets (the CLI, OpenVPN,
+  wg-quick) and the local DNS resolver (`systemd-resolve`, `dnsmasq`);
+- **connected**: only the tunnel interface and the packets to the VPN server (its address,
+  or the WireGuard fwmark) leave the machine;
+- **blocked**: after a drop or a failed reconnect, nothing leaves except DHCP, neighbour
+  discovery and, if allowed, the LAN.
 
 These findings come from reverse engineering the CLI, a PyInstaller-packed Python 3.11
 program:
@@ -132,29 +162,38 @@ program:
   - OpenVPN runs as a daemon on a `tun*` interface and logs to
     `/var/log/cyberghost/<user>/`.
   - The app finds the active tunnel and reads traffic counters from `/sys/class/net`, with
-    no root needed.
+    no root needed. CyberGhost's OpenVPN is recognised by its command line
+    (`--cd /usr/local/cyberghost/openvpn`), so other VPNs (NetworkManager OpenVPN,
+    Tailscale, WARP, ...) are never mistaken for it.
 - **Output buffering**: on a pipe the CLI holds its output until it exits. The helper
   runs it on a pseudo-terminal so connection steps show up live.
 - **Home directory**: the CLI hardcodes `/home/<user>/.cyberghost` for its configuration.
 
 **Security**: the polkit rule lets the logged-in desktop user connect and disconnect
 without a password, as NetworkManager does for VPNs. Inactive and remote sessions need
-administrator authentication. The helper only runs the root-owned CLI (it checks
-ownership and permissions first), never takes free-form commands, and always acts on the
-calling user's own configuration.
+administrator authentication. The helper only runs the root-owned CLI (it checks the
+ownership and permissions of the binary and every parent directory first), never takes
+free-form commands, and always acts on the calling user's own configuration: it refuses
+a `/home/<user>` or `~/.cyberghost` that is a symlink or not owned by the user, and drops
+root's supplementary groups before touching user files.
 
 ## Building
 
 Requirements:
 
-- Node 20+ and Rust (stable).
+- Node 20+ and Rust 1.92 or newer.
 - Inkscape, only to regenerate the icons.
 - `curl`, plus `unzip` (or `python3`). The CLI is proprietary and is not committed to this
   repository. By default every build runs `scripts/fetch-cli.sh`, which downloads the
   official package from <https://www.cyberghostvpn.com/download-linux> and extracts it
   into `vendor/cyberghost-cli`. The zip is cached in `build/cli-download` and downloaded
-  again when CyberGhost publishes a new version. Set `CGVPN_CLI_SHA256` to make the build
-  fail unless the zip has that checksum.
+  again when CyberGhost publishes a new version.
+- The CLI runs as root, so every build checks it against the pins in
+  `scripts/cli.sha256` (`<version> <zip sha256> <binary sha256>`) and fails on a mismatch
+  or an unknown version. When CyberGhost publishes a new CLI, check it, run one build with
+  `CGVPN_CLI_ACCEPT_NEW=1` (it prints the line to add) and commit the new pin.
+  `CGVPN_CLI_SHA256=<sha>` still overrides the pin for a zip. `release/BUILDINFO` records
+  the GUI commit and the bundled CLI version and checksums.
 
 ```bash
 npm install
@@ -172,7 +211,9 @@ bash scripts/build.sh --offline   # can be combined with --native
 
 `--offline` (or `CGVPN_OFFLINE=1`) uses the newest zip in `build/cli-download`, then
 `~/Desktop/cyberghostvpn-linux-x86_64-*/cyberghost` or `/usr/local/cyberghost`, then the
-CLI already in `vendor/cyberghost-cli`. Only the CLI is fetched offline: the container
+CLI already in `vendor/cyberghost-cli`. An installed `/usr/local/cyberghost` is skipped
+when its `openvpn/` directory is root-only (the official installer makes it so): the
+build refuses an incomplete CLI. Only the CLI is fetched offline: the container
 build still needs network access for its image, crates and npm packages, unless those
 are already cached.
 
@@ -185,10 +226,14 @@ Development:
 CGVPN_PAYLOAD_DIR=$PWD/build/payload npx tauri dev   # real backend
 npx vite                                             # UI only, in a browser, with a mocked backend:
 #   http://localhost:1420/?screen=main&phase=connected&expanded=1&theme=light
+#   more scenarios: screen=setup|login, blocked=1, ks=1, fail=1, warn=…, drop=8, savefail=1
 ```
 
-Tests: `cargo test` in `helper/` and in `src-tauri/`. To check the parsers against the
-real CLI and your account, run `cargo test -- --ignored live_cli` in `src-tauri/`.
+Tests: `cargo test` in `helper/` and in `src-tauri/`. The helper tests check every kill
+switch ruleset with `nft -c` inside an unprivileged user namespace (`unshare -rn`) when
+`nft` is installed. To check the parsers against the real CLI and your account, run
+`cargo test -- --ignored live_cli` in `src-tauri/`. Builds use `--locked`: update the
+`Cargo.lock` files when you change a `Cargo.toml`.
 
 ## Layout
 
@@ -208,6 +253,9 @@ scripts/            build, payload, icons, package scripts, installer generator
   - no IKEv2;
   - no dedicated IP, gaming or NoSpy server lists;
   - no split tunneling or content blocker.
-- The CLI's `--stop` ends every OpenVPN process on the system, not only CyberGhost's.
+- The CLI's `--connect` and `--stop` end every OpenVPN process and take down every
+  WireGuard interface on the system, not only CyberGhost's. The app (disconnect,
+  uninstall) only calls `--stop` when a CyberGhost tunnel is up, so other VPNs are left
+  alone when CyberGhost is not connected; connecting still ends them.
 - Logging out removes your password and the cached token but keeps the device
   registration. To remove the device, use your CyberGhost account page.
