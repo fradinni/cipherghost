@@ -1,0 +1,73 @@
+name: CI
+
+# Quick checks on every push and pull request: no packaging, no CLI download.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # same compiler as packaging/container/Containerfile
+  RUST_TOOLCHAIN: 1.100.0
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Version fields
+        run: bash scripts/bump-version.sh --check
+
+      - name: Shell scripts
+        run: shellcheck -S warning scripts/*.sh system/*.sh packaging/common/*.sh packaging/installer/install.sh
+
+      - name: Frontend (type check and build)
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: System libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev nftables
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy
+          rustup default "$RUST_TOOLCHAIN"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            helper
+            src-tauri
+
+      - name: Helper (clippy and tests)
+        working-directory: helper
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+      - name: App backend (clippy and tests)
+        working-directory: src-tauri
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked

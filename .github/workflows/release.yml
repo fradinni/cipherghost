@@ -1,0 +1,114 @@
+name: Release
+
+# Publishes a GitHub release when the version in package.json changes on main
+# and no release exists for it yet. Also started by the "Bump version"
+# workflow, or by hand (Actions > Release > Run workflow) to publish the
+# current version.
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to release
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          version=$(bash scripts/bump-version.sh --current)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = workflow_dispatch ] && [ "$REF" != refs/heads/main ]; then
+            echo "::error::Releases are only published from main"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null || gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version is already released: nothing to do"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Publishing v$version"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: detect
+    if: needs.detect.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.detect.outputs.version }}
+      SHA: ${{ needs.detect.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.detect.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Check the version and changelog
+        run: |
+          bash scripts/bump-version.sh --check
+          grep -q "^## \[$VERSION\]" CHANGELOG.md
+
+      - name: Cache the CyberGhost CLI download
+        uses: actions/cache@v6
+        with:
+          path: build/cli-download
+          key: cyberghost-cli-${{ hashFiles('scripts/cli.sha256') }}
+
+      - name: Build the packages (Ubuntu 22.04 container)
+        env:
+          CONTAINER_ENGINE: docker
+        run: bash scripts/build.sh
+
+      - name: Check the artifacts
+        run: |
+          cd release
+          for f in "CyberGhost_VPN-$VERSION-x86_64.AppImage" "cyberghost-vpn-gui_${VERSION}_amd64.deb" \
+                   "cyberghost-vpn-gui-$VERSION-1.x86_64.rpm" "cyberghost-vpn-gui-$VERSION-1-x86_64.pkg.tar.zst" \
+                   "CyberGhost_VPN-$VERSION-linux-x86_64-setup.run" "cyberghost-vpn-gui-$VERSION-linux-x86_64.tar.gz" \
+                   BUILDINFO SHA256SUMS; do
+            test -s "$f" || { echo "::error::missing $f"; exit 1; }
+          done
+          sha256sum -c SHA256SUMS
+          cat BUILDINFO
+
+      - name: Release notes
+        run: bash scripts/release-notes.sh "$VERSION" release > build/release-notes.md
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          gh release create "v$VERSION" --target "$SHA" \
+            --title "CyberGhost VPN for Linux $VERSION" \
+            --notes-file ../build/release-notes.md \
+            ./*.AppImage ./*.deb ./*.rpm ./*.pkg.tar.zst ./*.run ./*.tar.gz BUILDINFO SHA256SUMS

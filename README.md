@@ -53,7 +53,10 @@ clients (CyberGhost 8). It wraps the official **CyberGhost Linux CLI 1.6.0**, wh
 - **Help & About** shows the state of every component, a "Repair installation" button,
   and the session and OpenVPN logs.
 
-## Downloads (`release/`)
+## Downloads
+
+Every release on the GitHub releases page has these files (a local build puts them in
+`release/`):
 
 | File | For |
 |---|---|
@@ -235,6 +238,49 @@ switch ruleset with `nft -c` inside an unprivileged user namespace (`unshare -rn
 `cargo test -- --ignored live_cli` in `src-tauri/`. Builds use `--locked`: update the
 `Cargo.lock` files when you change a `Cargo.toml`.
 
+Live connection test: `scripts/connect-test.sh` connects through the installed helper
+with WireGuard, OpenVPN UDP and OpenVPN TCP (or only the ones you name), with the kill
+switch on. For each one it checks the tunnel interface, that the public IP changed, DNS,
+that traffic forced out of the physical interface is blocked, IPv6 blocking (when you
+have IPv6) and the traffic counters. Then it disconnects and checks that everything is
+undone. It needs the installed app, a logged-in account and an active desktop session.
+It ends other OpenVPN and WireGuard tunnels, like the CLI does when it connects.
+`CGVPN_TEST_COUNTRY=nl` picks another country (default `de`).
+
+## Releasing
+
+The version lives in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`,
+the AppStream metainfo, `CHANGELOG.md` and the file names in this README.
+`scripts/bump-version.sh` updates all of them together:
+
+```bash
+scripts/bump-version.sh patch          # or minor, major, or an explicit 1.2.3
+scripts/bump-version.sh minor --summary "One paragraph for the release notes."
+scripts/bump-version.sh --check        # every version field agrees (CI runs this)
+git push origin main                   # publishes the release
+```
+
+The new `CHANGELOG.md` entry is the "Unreleased" section when it has content, otherwise
+the commit subjects since the last release. The script commits the result as
+`Release vX.Y.Z`; edit the entry with `git commit --amend` before pushing if you want to.
+The privileged helper has its own version in `helper/Cargo.toml`: bump it by hand when its
+interface changes, so that installed apps ask to update it.
+
+GitHub Actions:
+
+- **CI** (`.github/workflows/ci.yml`), on every push and pull request: version fields,
+  shellcheck, TypeScript type check and frontend build, then clippy and the tests of the
+  helper and the backend. It skips changes that only touch docs.
+- **Release** (`.github/workflows/release.yml`), when a push to `main` changes the version
+  in `package.json` and that version has no release yet: builds every package in the
+  Ubuntu 22.04 container, checks them, and publishes the `vX.Y.Z` tag and GitHub release
+  with the notes from `scripts/release-notes.sh`: what the app is, the changelog entry,
+  downloads, install commands, the bundled CLI and the SHA-256 sums. You can also start it
+  by hand (Actions → Release → Run workflow) to publish the current version.
+- **Bump version** (`.github/workflows/bump.yml`), started by hand (Actions → Bump version
+  → Run workflow, choose patch, minor or major): runs `scripts/bump-version.sh` on `main`,
+  pushes the commit and runs the release.
+
 ## Layout
 
 ```
@@ -243,7 +289,9 @@ src-tauri/          Tauri backend: CLI wrapper and parser, VPN state monitor, tr
 helper/             Privileged helper (Rust, runs as root through pkexec)
 system/             polkit policy, system-setup.sh (used by the AppImage setup and the packages)
 packaging/          desktop entry, AppStream metainfo, maintainer scripts, container, installer
-scripts/            build, payload, icons, package scripts, installer generator
+scripts/            build, payload, icons, package scripts, installer generator, version bump,
+                    release notes, live connection test
+.github/workflows/  CI checks, release, version bump
 ```
 
 ## Limitations
