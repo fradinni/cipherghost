@@ -2,6 +2,7 @@
 
 use crate::models::{City, Country, Server, StreamingService};
 use crate::paths;
+use crate::settings;
 use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -10,6 +11,7 @@ use tokio::sync::Mutex;
 
 const LIST_TTL: Duration = Duration::from_secs(15 * 60);
 const LOAD_TTL: Duration = Duration::from_secs(3 * 60);
+const CLI_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct CliClient {
     /// The CLI refreshes its token file on every call; run one at a time.
@@ -107,9 +109,10 @@ impl CliClient {
         }
     }
 
-    pub async fn run(&self, args: &[String]) -> Result<String, String> {
+    async fn run(&self, args: &[String]) -> Result<String, String> {
         let bin = paths::cli_binary().ok_or("The CyberGhost CLI is not installed.")?;
-        let _guard = self.lock.lock().await;
+        // The CLI is a PyInstaller onefile binary: the real program is a child
+        // of the launcher, so it runs in its own process group.
         let child = tokio::process::Command::new(bin)
             .args(args)
             .env("LANG", "C.UTF-8")
@@ -118,13 +121,20 @@ impl CliClient {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .process_group(0)
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| format!("Cannot start the CyberGhost CLI: {e}"))?;
-        let out = tokio::time::timeout(Duration::from_secs(45), child.wait_with_output())
-            .await
-            .map_err(|_| "The CyberGhost CLI did not answer in time.".to_string())?
-            .map_err(|e| e.to_string())?;
+        let pgid = child.id();
+        let out = match tokio::time::timeout(CLI_TIMEOUT, child.wait_with_output()).await {
+            Ok(r) => r.map_err(|e| e.to_string())?,
+            Err(_) => {
+                if let Some(pgid) = pgid {
+                    unsafe { libc::killpg(pgid as libc::pid_t, libc::SIGKILL) };
+                }
+                return Err("The CyberGhost CLI did not answer in time.".to_string());
+            }
+        };
         let mut text = String::from_utf8_lossy(&out.stdout).to_string();
         let err = String::from_utf8_lossy(&out.stderr);
         if !err.trim().is_empty() {
@@ -134,12 +144,27 @@ impl CliClient {
         Ok(text)
     }
 
-    async fn table(&self, args: Vec<String>) -> Result<Vec<Row>, String> {
-        let output = self.run(&args).await?;
-        match parse_table(&output) {
-            Some(rows) => Ok(rows),
-            None => Err(error_message(&output)),
+    /// Runs one listing command, at most once at a time and once per cache
+    /// period: concurrent identical requests share the first result.
+    async fn fetch<T: Serialize + DeserializeOwned>(
+        &self,
+        key: &str,
+        ttl: Duration,
+        args: Vec<String>,
+        parse: impl FnOnce(Vec<Row>) -> T,
+    ) -> Result<T, String> {
+        if let Some(v) = self.cached(key, ttl) {
+            return Ok(v);
         }
+        let _guard = self.lock.lock().await;
+        if let Some(v) = self.cached(key, ttl) {
+            return Ok(v);
+        }
+        let output = self.run(&args).await?;
+        let rows = parse_table(&output).ok_or_else(|| error_message(&output))?;
+        let value = parse(rows);
+        self.store(key, &value);
+        Ok(value)
     }
 
     fn base_args(protocol: &str, server_type: &str, service: Option<&str>) -> Vec<String> {
@@ -157,49 +182,62 @@ impl CliClient {
         args
     }
 
+    /// Countries; the last list is kept on disk for when the CLI cannot reach
+    /// the API (e.g. while the kill switch blocks the user's traffic).
     pub async fn countries(&self, protocol: &str, server_type: &str) -> Result<Vec<Country>, String> {
         let server_type = if server_type == "torrent" { "torrent" } else { "traffic" };
+        let protocol = if protocol == "openvpn" { "openvpn" } else { "wireguard" };
         let key = format!("countries:{protocol}:{server_type}");
-        if let Some(v) = self.cached(&key, LIST_TTL) {
-            return Ok(v);
-        }
+        let file = format!("countries-{protocol}-{server_type}.json");
         let mut args = Self::base_args(protocol, server_type, None);
         args.push("--country-code".into());
-        let rows = self.table(args).await?;
-        let mut list: Vec<Country> = rows
-            .iter()
-            .filter_map(|r| {
-                let code = r.get("Country Code")?.to_uppercase();
-                let name = r.get("Country Name").cloned().unwrap_or_else(|| code.clone());
-                (code.len() == 2).then_some(Country { code, name })
+        let fresh = self.cached::<Vec<Country>>(&key, LIST_TTL).is_none();
+        let result = self
+            .fetch(&key, LIST_TTL, args, |rows| {
+                let mut list: Vec<Country> = rows
+                    .iter()
+                    .filter_map(|r| {
+                        let code = r.get("Country Code")?.to_uppercase();
+                        let name = r.get("Country Name").cloned().unwrap_or_else(|| code.clone());
+                        (code.len() == 2).then_some(Country { code, name })
+                    })
+                    .collect();
+                list.sort_by_key(|c| c.name.clone());
+                list
             })
-            .collect();
-        list.sort_by(|a, b| a.name.cmp(&b.name));
-        self.store(&key, &list);
-        Ok(list)
+            .await;
+        match result {
+            Ok(list) => {
+                if fresh && !list.is_empty() {
+                    if let Err(e) = settings::save_cache(&file, &list) {
+                        eprintln!("cyberghost-vpn-gui: {e}");
+                    }
+                }
+                Ok(list)
+            }
+            Err(e) => settings::load_cache::<Vec<Country>>(&file).filter(|l| !l.is_empty()).ok_or(e),
+        }
     }
 
     pub async fn streaming_services(&self, protocol: &str) -> Result<Vec<StreamingService>, String> {
         let key = format!("services:{protocol}");
-        if let Some(v) = self.cached(&key, LIST_TTL) {
-            return Ok(v);
-        }
         let mut args = Self::base_args(protocol, "streaming", None);
         args.push("--country-code".into());
-        let rows = self.table(args).await?;
-        let mut list: Vec<StreamingService> = rows
-            .iter()
-            .filter_map(|r| {
-                Some(StreamingService {
-                    name: r.get("Service")?.clone(),
-                    country_code: r.get("Country Code")?.to_uppercase(),
+        self.fetch(&key, LIST_TTL, args, |rows| {
+            let mut list: Vec<StreamingService> = rows
+                .iter()
+                .filter_map(|r| {
+                    Some(StreamingService {
+                        name: r.get("Service")?.clone(),
+                        country_code: r.get("Country Code")?.to_uppercase(),
+                    })
                 })
-            })
-            .collect();
-        list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-        list.dedup_by(|a, b| a.name == b.name);
-        self.store(&key, &list);
-        Ok(list)
+                .collect();
+            list.sort_by_key(|s| s.name.to_lowercase());
+            list.dedup_by(|a, b| a.name == b.name);
+            list
+        })
+        .await
     }
 
     pub async fn cities(
@@ -210,27 +248,25 @@ impl CliClient {
         service: Option<&str>,
     ) -> Result<Vec<City>, String> {
         let key = format!("cities:{protocol}:{server_type}:{country}:{}", service.unwrap_or(""));
-        if let Some(v) = self.cached(&key, LOAD_TTL) {
-            return Ok(v);
-        }
         let mut args = Self::base_args(protocol, server_type, service);
         args.push("--country-code".into());
         args.push(country.to_lowercase());
-        let rows = self.table(args).await?;
-        let mut list: Vec<City> = rows
-            .iter()
-            .filter_map(|r| {
-                let name = r.get("City")?.clone();
-                let instances = first_col(r, &["Instance", "Instances"])
-                    .and_then(|s| s.parse::<u32>().ok())
-                    .unwrap_or(0);
-                let load = percent(first_col(r, &["Load", "Users Load"]));
-                Some(City { name, instances, load })
-            })
-            .collect();
-        list.sort_by(|a, b| a.name.cmp(&b.name));
-        self.store(&key, &list);
-        Ok(list)
+        self.fetch(&key, LOAD_TTL, args, |rows| {
+            let mut list: Vec<City> = rows
+                .iter()
+                .filter_map(|r| {
+                    let name = r.get("City")?.clone();
+                    let instances = first_col(r, &["Instance", "Instances"])
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .unwrap_or(0);
+                    let load = percent(first_col(r, &["Load", "Users Load"]));
+                    Some(City { name, instances, load })
+                })
+                .collect();
+            list.sort_by_key(|c| c.name.clone());
+            list
+        })
+        .await
     }
 
     pub async fn servers(
@@ -242,38 +278,36 @@ impl CliClient {
         service: Option<&str>,
     ) -> Result<Vec<Server>, String> {
         let key = format!("servers:{protocol}:{server_type}:{country}:{city}:{}", service.unwrap_or(""));
-        if let Some(v) = self.cached(&key, LOAD_TTL) {
-            return Ok(v);
-        }
         let mut args = Self::base_args(protocol, server_type, service);
         args.push("--country-code".into());
         args.push(country.to_lowercase());
         args.push("--city".into());
         args.push(city.to_lowercase());
-        let rows = self.table(args).await?;
-        let mut list: Vec<Server> = rows
-            .iter()
-            .filter_map(|r| {
-                let name = first_col(r, &["Instance", "Instances"])?.clone();
-                if name.parse::<u32>().is_ok() {
-                    return None;
-                }
-                Some(Server {
-                    name,
-                    city: r.get("City").cloned().unwrap_or_default(),
-                    load: percent(first_col(r, &["Load", "Users Load"])),
+        self.fetch(&key, LOAD_TTL, args, |rows| {
+            let mut list: Vec<Server> = rows
+                .iter()
+                .filter_map(|r| {
+                    let name = first_col(r, &["Instance", "Instances"])?.clone();
+                    if name.parse::<u32>().is_ok() {
+                        return None;
+                    }
+                    Some(Server {
+                        name,
+                        city: r.get("City").cloned().unwrap_or_default(),
+                        load: percent(first_col(r, &["Load", "Users Load"])),
+                    })
                 })
-            })
-            .collect();
-        list.sort_by(|a, b| natural_key(&a.name).cmp(&natural_key(&b.name)));
-        list.dedup_by(|a, b| a.name == b.name);
-        self.store(&key, &list);
-        Ok(list)
+                .collect();
+            list.sort_by_key(|s| natural_key(&s.name));
+            list.dedup_by(|a, b| a.name == b.name);
+            list
+        })
+        .await
     }
 }
 
 /// Sort key that orders "s9" before "s10".
-fn natural_key(s: &str) -> Vec<(String, u64)> {
+pub fn natural_key(s: &str) -> Vec<(String, u64)> {
     let mut out = Vec::new();
     let mut text = String::new();
     let mut num = String::new();

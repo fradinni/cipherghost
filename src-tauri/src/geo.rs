@@ -24,20 +24,23 @@ pub fn distance_km(a: (f64, f64), b: (f64, f64)) -> f64 {
     2.0 * r * h.sqrt().asin()
 }
 
-fn client() -> Option<reqwest::Client> {
+/// No idle connections are kept: a connection opened before the tunnel came
+/// up (or went down) would report the wrong address or hang.
+static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(6))
-        .user_agent(concat!("cyberghost-vpn-gui/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(4))
+        .pool_max_idle_per_host(0)
         .build()
         .ok()
-}
+});
 
 fn s(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(String::from).filter(|x| !x.is_empty())
 }
 
 pub async fn lookup() -> Option<GeoInfo> {
-    let client = client()?;
+    let client = CLIENT.as_ref()?;
 
     if let Ok(resp) = client.get("https://ipinfo.io/json").send().await {
         if let Ok(v) = resp.json::<Value>().await {

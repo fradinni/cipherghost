@@ -7,7 +7,9 @@ mod paths;
 mod settings;
 mod system;
 mod tray;
+mod tunnel;
 mod vpn;
+mod wifi;
 
 use helper::HelperEvent;
 use models::{AccountInfo, City, ConnectTarget, Country, Environment, Phase, Server, StreamingService, VpnStatus};
@@ -51,26 +53,32 @@ fn protocol_of(state: &AppState) -> String {
     state.settings.lock().unwrap().helper_protocol().to_string()
 }
 
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
-fn bootstrap(state: State<'_, AppState>) -> Bootstrap {
-    Bootstrap {
-        environment: system::environment(),
-        account: account::account_info(),
+async fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
+    let (environment, account) = blocking(|| (system::environment(), account::account_info())).await?;
+    let state = app.state::<AppState>();
+    Ok(Bootstrap {
+        environment,
+        account,
         settings: state.settings(),
-        status: state.status.lock().unwrap().clone(),
+        status: state.status(),
         user: paths::user_name(),
         autostarted: state.autostarted,
-    }
+    })
 }
 
 #[tauri::command]
-fn get_environment() -> Environment {
-    system::environment()
+async fn get_environment() -> Result<Environment, String> {
+    blocking(system::environment).await
 }
 
 #[tauri::command]
-fn get_account() -> AccountInfo {
-    account::account_info()
+async fn get_account() -> Result<AccountInfo, String> {
+    blocking(account::account_info).await
 }
 
 fn progress_emitter(app: &AppHandle, event: &'static str) -> impl FnMut(HelperEvent) + Send + 'static {
@@ -119,7 +127,7 @@ async fn login(app: AppHandle, username: String, password: String) -> Result<Acc
     let state = app.state::<AppState>();
     state.cli.clear_cache();
     if outcome.ok {
-        let info = account::account_info();
+        let info = blocking(account::account_info).await?;
         if info.logged_in {
             return Ok(info);
         }
@@ -128,15 +136,25 @@ async fn login(app: AppHandle, username: String, password: String) -> Result<Acc
     Err(outcome.message.unwrap_or_else(|| "Login failed.".into()))
 }
 
+/// Disconnects when a tunnel is up; fails if it is still up afterwards.
+async fn ensure_disconnected(app: &AppHandle) -> Result<(), String> {
+    let phase = app.state::<AppState>().status().phase;
+    if phase == Phase::Disconnected && tunnel::detect().is_none() {
+        return Ok(());
+    }
+    vpn::disconnect(app.clone()).await?;
+    if tunnel::detect().is_some() {
+        return Err("The VPN is still connected.".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn logout(app: AppHandle) -> Result<AccountInfo, String> {
-    let phase = app.state::<AppState>().status.lock().unwrap().phase;
-    if phase != Phase::Disconnected {
-        let _ = vpn::disconnect(app.clone()).await;
-    }
-    account::logout()?;
+    ensure_disconnected(&app).await.map_err(|e| format!("Disconnect before logging out: {e}"))?;
+    blocking(account::logout).await??;
     app.state::<AppState>().cli.clear_cache();
-    Ok(account::account_info())
+    blocking(account::account_info).await
 }
 
 #[tauri::command]
@@ -196,14 +214,13 @@ async fn unblock_killswitch(app: AppHandle) -> Result<VpnStatus, String> {
 
 #[tauri::command]
 fn get_status(state: State<'_, AppState>) -> VpnStatus {
-    state.status.lock().unwrap().clone()
+    state.status()
 }
 
 #[tauri::command]
 async fn refresh_ip(app: AppHandle) -> Result<VpnStatus, String> {
     vpn::refresh_public_ip(&app).await;
-    let status = app.state::<AppState>().status.lock().unwrap().clone();
-    Ok(status)
+    Ok(app.state::<AppState>().status())
 }
 
 #[tauri::command]
@@ -211,19 +228,32 @@ fn get_settings(state: State<'_, AppState>) -> Settings {
     state.settings()
 }
 
+/// Validates and applies a partial settings object. Nothing is saved when a
+/// side effect (autostart file) fails.
 #[tauri::command]
-fn update_settings(app: AppHandle, patch: serde_json::Value) -> Result<Settings, String> {
+async fn update_settings(app: AppHandle, patch: serde_json::Value) -> Result<Settings, String> {
     let state = app.state::<AppState>();
-    let (before, after) = {
-        let mut s = state.settings.lock().unwrap();
-        let before = s.clone();
-        s.merge(patch)?;
-        s.save();
-        (before, s.clone())
-    };
-    if before.launch_at_startup != after.launch_at_startup {
-        system::set_autostart(after.launch_at_startup)?;
+    let _serial = state.settings_write.lock().await;
+    let before = state.settings();
+    let mut preview = before.clone();
+    preview.merge(patch.clone())?;
+    let autostart_changed = before.launch_at_startup != preview.launch_at_startup;
+    if autostart_changed {
+        let enabled = preview.launch_at_startup;
+        blocking(move || system::set_autostart(enabled)).await??;
     }
+    let after = match vpn::save_settings(&app, |s| s.merge(patch)) {
+        Ok(s) => s,
+        Err(e) => {
+            if autostart_changed {
+                let enabled = before.launch_at_startup;
+                if let Err(undo) = blocking(move || system::set_autostart(enabled)).await? {
+                    eprintln!("cyberghost-vpn-gui: {undo}");
+                }
+            }
+            return Err(e);
+        }
+    };
     if before.system_titlebar != after.system_titlebar {
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.set_decorations(after.system_titlebar);
@@ -251,14 +281,15 @@ fn apply_window_mode(w: &WebviewWindow, expanded: bool) {
 }
 
 #[tauri::command]
-fn set_window_mode(app: AppHandle, expanded: bool) {
+async fn set_window_mode(app: AppHandle, expanded: bool) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("main") {
         apply_window_mode(&w, expanded);
     }
-    let state = app.state::<AppState>();
-    let mut s = state.settings.lock().unwrap();
-    s.expanded = expanded;
-    s.save();
+    vpn::save_settings(&app, |s| {
+        s.expanded = expanded;
+        Ok(())
+    })
+    .map(|_| ())
 }
 
 #[derive(Serialize)]
@@ -268,24 +299,27 @@ struct Logs {
 }
 
 #[tauri::command]
-fn get_logs() -> Logs {
-    Logs { openvpn: system::openvpn_log() }
+async fn get_logs() -> Result<Logs, String> {
+    blocking(|| Logs { openvpn: system::openvpn_log() }).await
 }
 
+/// Quits the app; with `disconnect`, only once the VPN is really down.
 #[tauri::command]
-async fn quit_app(app: AppHandle, disconnect: bool) {
-    let state = app.state::<AppState>();
-    state.quitting.store(true, Ordering::SeqCst);
-    if disconnect && state.status.lock().unwrap().phase != Phase::Disconnected {
-        let _ = vpn::disconnect(app.clone()).await;
+async fn quit_app(app: AppHandle, disconnect: bool) -> Result<(), String> {
+    if disconnect {
+        ensure_disconnected(&app).await?;
     }
+    app.state::<AppState>().quitting.store(true, Ordering::SeqCst);
     app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
 fn hide_window(app: AppHandle) {
+    let tray = app.state::<AppState>().tray_available.load(Ordering::SeqCst);
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.hide();
+        // Without a tray icon a hidden window could not be brought back.
+        let _ = if tray { w.hide() } else { w.minimize() };
     }
 }
 
@@ -307,11 +341,6 @@ pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let autostarted = args.iter().any(|a| a == "--autostart");
     let start_hidden = args.iter().any(|a| a == "--minimized" || a == "--hidden");
-
-    // WebKitGTK's DMA-BUF renderer shows a blank window with some GPU drivers.
-    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() && std::env::var_os("CGVPN_KEEP_DMABUF").is_none() {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-    }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -354,7 +383,7 @@ pub fn run() {
                 }
                 api.prevent_close();
                 let close_to_tray = state.settings.lock().unwrap().close_to_tray;
-                if close_to_tray {
+                if close_to_tray && state.tray_available.load(Ordering::SeqCst) {
                     let _ = window.hide();
                 } else {
                     request_quit(app);
@@ -366,21 +395,37 @@ pub fn run() {
             if let Err(e) = tray::create(&handle) {
                 eprintln!("cyberghost-vpn-gui: system tray unavailable: {e}");
             }
-            let settings = app.state::<AppState>().settings();
+            let state = app.state::<AppState>();
+            let tray = state.tray_available.load(Ordering::SeqCst);
+            let settings = state.settings();
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_decorations(settings.system_titlebar);
                 let logged_in = account::account_info().logged_in;
                 apply_window_mode(&w, settings.expanded && logged_in);
-                let hidden = start_hidden || (autostarted && settings.start_minimized);
+                let hidden = tray && (start_hidden || (autostarted && settings.start_minimized));
                 if !hidden {
                     let _ = w.show();
                     let _ = w.set_focus();
                 }
             }
             if settings.launch_at_startup {
-                let _ = system::set_autostart(true);
+                // Refresh the path (the AppImage may have moved); a removed
+                // entry means the user turned autostart off elsewhere.
+                let result = if system::autostart_exists() {
+                    system::set_autostart(true)
+                } else {
+                    vpn::save_settings(&handle, |s| {
+                        s.launch_at_startup = false;
+                        Ok(())
+                    })
+                    .map(|_| ())
+                };
+                if let Err(e) = result {
+                    eprintln!("cyberghost-vpn-gui: {e}");
+                }
             }
             vpn::start_monitor(handle.clone());
+            wifi::start(handle.clone());
             vpn::spawn_ip_refresh(handle.clone(), Duration::from_millis(200));
             vpn::schedule_auto_connect(handle);
             Ok(())

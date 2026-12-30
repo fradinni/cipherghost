@@ -51,7 +51,7 @@ impl ConnectTarget {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct GeoInfo {
     pub ip: String,
@@ -108,9 +108,11 @@ pub enum Phase {
     Disconnecting,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VpnStatus {
+    /// Incremented on every change, so the UI can drop out-of-order updates.
+    pub seq: u64,
     pub phase: Phase,
     pub protocol: Option<String>,
     pub iface: Option<String>,
@@ -133,6 +135,7 @@ pub struct VpnStatus {
 impl Default for VpnStatus {
     fn default() -> Self {
         VpnStatus {
+            seq: 0,
             phase: Phase::Disconnected,
             protocol: None,
             iface: None,

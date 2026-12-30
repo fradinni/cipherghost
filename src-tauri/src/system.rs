@@ -3,27 +3,63 @@
 use crate::helper::{self, HelperEvent, HelperOutcome};
 use crate::models::Environment;
 use crate::paths;
+use crate::tunnel;
+use std::cmp::Ordering;
+use std::ffi::{CString, OsString};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::io;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Version of the helper shipped with this build (from helper/Cargo.toml).
+const BUNDLED_HELPER_VERSION: &str = env!("CGVPN_HELPER_VERSION");
 
 fn read_trim(path: impl AsRef<Path>) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+fn version_parts(v: &str) -> (Vec<u64>, Option<&str>) {
+    let v = v.trim().trim_start_matches('v');
+    let v = v.split('+').next().unwrap_or(v);
+    let (core, pre) = match v.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (v, None),
+    };
+    let mut nums: Vec<u64> = core.split('.').map(|p| p.trim().parse().unwrap_or(0)).collect();
+    while nums.last() == Some(&0) {
+        nums.pop();
+    }
+    (nums, pre)
+}
+
+/// Compares versions such as "1.6", "1.6.0", "1.10.2" and "1.7.0-rc1"
+/// (a pre-release ranks below its release).
+pub fn version_cmp(a: &str, b: &str) -> Ordering {
+    let (an, ap) = version_parts(a);
+    let (bn, bp) = version_parts(b);
+    an.cmp(&bn).then_with(|| match (ap, bp) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(x), Some(y)) => crate::cli::natural_key(x).cmp(&crate::cli::natural_key(y)),
+    })
+}
+
 fn version_gt(a: &str, b: &str) -> bool {
-    let parse = |v: &str| -> Vec<u64> { v.split(['.', '-']).map(|p| p.parse().unwrap_or(0)).collect() };
-    parse(a) > parse(b)
+    version_cmp(a, b) == Ordering::Greater
 }
 
 fn distro_name() -> String {
-    let text = fs::read_to_string("/etc/os-release").unwrap_or_default();
-    for line in text.lines() {
-        if let Some(v) = line.strip_prefix("PRETTY_NAME=") {
-            return v.trim_matches('"').to_string();
-        }
-    }
-    "Linux".into()
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        let text = fs::read_to_string("/etc/os-release").unwrap_or_default();
+        text.lines()
+            .find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string()))
+            .unwrap_or_else(|| "Linux".into())
+    })
+    .clone()
 }
 
 /// Version reported by the installed helper (its `version` command needs no root).
@@ -34,6 +70,11 @@ fn helper_version() -> Option<String> {
         .find_map(|l| l.strip_prefix("@@VERSION ").map(|v| v.trim().to_string()))
 }
 
+pub fn pkexec_installed() -> bool {
+    paths::system_binary(&["/usr/bin/pkexec", "/bin/pkexec"]).is_some()
+}
+
+/// Blocking: run it with `spawn_blocking`.
 pub fn environment() -> Environment {
     let payload_available = paths::payload_dir().is_some() || paths::payload_archive().is_some();
     let bundled_cli_version = paths::bundled_cli_version();
@@ -45,7 +86,7 @@ pub fn environment() -> Environment {
     // An AppImage update may ship a newer helper than the installed copy.
     let helper_outdated = helper_installed
         && paths::is_appimage()
-        && helper_version().is_some_and(|v| version_gt(env!("CARGO_PKG_VERSION"), &v));
+        && helper_version().is_some_and(|v| version_gt(BUNDLED_HELPER_VERSION, &v));
 
     let cli_update_available = match (&bundled_cli_version, &cli_version) {
         (Some(b), Some(i)) => version_gt(b, i),
@@ -55,7 +96,7 @@ pub fn environment() -> Environment {
     let openvpn = paths::which("openvpn").is_some();
     let wireguard = paths::which("wg-quick").is_some() && paths::which("wg").is_some();
     let nft = paths::which("nft").is_some();
-    let pkexec = paths::which("pkexec").is_some();
+    let pkexec = pkexec_installed();
     let home_ok = Path::new(&format!("/home/{}", paths::user_name())).is_dir();
 
     let mut missing = Vec::new();
@@ -98,52 +139,110 @@ pub fn environment() -> Environment {
     }
 }
 
-fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&from, &to)?;
-        } else {
-            fs::copy(&from, &to)?;
-            let mode = fs::metadata(&from)?.permissions().mode();
-            fs::set_permissions(&to, fs::Permissions::from_mode(mode | 0o444))?;
+fn bash_path() -> Result<PathBuf, String> {
+    paths::system_binary(&["/bin/bash", "/usr/bin/bash"]).ok_or_else(|| "bash is not installed.".to_string())
+}
+
+/// A private (0700, owned by the user) directory, removed when dropped.
+struct Staging(PathBuf);
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if let Err(e) = fs::remove_dir_all(&self.0) {
+            if e.kind() != io::ErrorKind::NotFound {
+                eprintln!("cyberghost-vpn-gui: cannot remove {}: {e}", self.0.display());
+            }
         }
     }
-    fs::set_permissions(dst, fs::Permissions::from_mode(0o755))?;
+}
+
+/// A parent directory nobody else can rename entries in: private to the
+/// user, or sticky (like /tmp).
+fn safe_parent(dir: &Path) -> bool {
+    let uid = unsafe { libc::getuid() };
+    fs::metadata(dir).is_ok_and(|m| m.is_dir() && ((m.uid() == uid && m.mode() & 0o022 == 0) || m.mode() & 0o1000 != 0))
+}
+
+fn make_staging() -> Result<Staging, String> {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && safe_parent(p))
+        .unwrap_or_else(std::env::temp_dir);
+    if !safe_parent(&base) {
+        return Err(format!("Cannot prepare the setup files: {} is not a safe temporary directory.", base.display()));
+    }
+    let template = base.join("cyberghost-vpn-gui-setup-XXXXXX");
+    let template = CString::new(template.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let mut bytes = template.into_bytes_with_nul();
+    let ptr = unsafe { libc::mkdtemp(bytes.as_mut_ptr().cast()) };
+    if ptr.is_null() {
+        return Err(format!("Cannot create a temporary directory: {}", io::Error::last_os_error()));
+    }
+    bytes.pop();
+    let staging = Staging(PathBuf::from(OsString::from_vec(bytes)));
+    let meta = fs::symlink_metadata(&staging.0).map_err(|e| format!("Cannot prepare the setup files: {e}"))?;
+    if !meta.file_type().is_dir() || meta.uid() != unsafe { libc::getuid() } || meta.mode() & 0o077 != 0 {
+        return Err("Cannot prepare the setup files: the temporary directory is not private.".into());
+    }
+    Ok(staging)
+}
+
+/// Copies regular files and directories; symbolic links are rejected so the
+/// copy never reads outside the payload.
+fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if kind.is_symlink() {
+            return Err(io::Error::other(format!("{} is a symbolic link", from.display())));
+        } else if kind.is_dir() {
+            fs::DirBuilder::new().mode(0o700).create(&to)?;
+            copy_dir(&from, &to)?;
+        } else if kind.is_file() {
+            fs::copy(&from, &to)?;
+            let mode = entry.metadata()?.permissions().mode() & 0o755;
+            fs::set_permissions(&to, fs::Permissions::from_mode(mode | 0o400))?;
+        }
+    }
     Ok(())
 }
 
 /// Runs the bundled system-setup.sh as root.
 ///
 /// The AppImage is a FUSE mount that root cannot read, so the payload is first
-/// copied to a temporary directory.
+/// copied to a private temporary directory (root can read it despite 0700).
 pub async fn run_setup(on_event: impl FnMut(HelperEvent) + Send) -> Result<HelperOutcome, String> {
-    let bash = paths::which("bash").unwrap_or_else(|| PathBuf::from("/bin/bash"));
-    let staging = std::env::temp_dir().join(format!("cyberghost-vpn-gui-setup-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&staging);
+    let bash = bash_path()?;
+    let staging = make_staging()?;
     if let Some(payload) = paths::payload_dir() {
-        copy_dir(&payload, &staging).map_err(|e| format!("Cannot prepare the setup files: {e}"))?;
+        let dst = staging.0.clone();
+        tokio::task::spawn_blocking(move || copy_dir(&payload, &dst))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("Cannot prepare the setup files: {e}"))?;
     } else if let Some(archive) = paths::payload_archive() {
-        fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
-        let status = std::process::Command::new("tar")
+        let status = tokio::process::Command::new("tar")
             .arg("-xf")
             .arg(&archive)
             .arg("-C")
-            .arg(&staging)
+            .arg(&staging.0)
+            .kill_on_drop(true)
             .status()
+            .await
             .map_err(|e| format!("Cannot extract the setup files: {e}"))?;
         if !status.success() {
             return Err("Cannot extract the setup files.".into());
         }
-        let _ = fs::set_permissions(&staging, fs::Permissions::from_mode(0o755));
     } else {
         return Err("The installation files are missing from this build.".into());
     }
 
-    let script = staging.join("system/system-setup.sh");
+    let script = staging.0.join("system/system-setup.sh");
+    if !fs::symlink_metadata(&script).is_ok_and(|m| m.file_type().is_file()) {
+        return Err("The setup script is missing from the installation files.".into());
+    }
     // Distribution packages own the helper and the policy: only install the
     // dependencies and the CLI then. The AppImage installs everything.
     let packaged = !paths::is_appimage() && helper::helper_available() && Path::new(paths::POLICY_PATH).exists();
@@ -151,10 +250,10 @@ pub async fn run_setup(on_event: impl FnMut(HelperEvent) + Send) -> Result<Helpe
     let args: Vec<String> = vec![
         script.to_string_lossy().into(),
         command.into(),
-        staging.to_string_lossy().into(),
+        staging.0.to_string_lossy().into(),
     ];
-    let result = helper::run_privileged(&bash.to_string_lossy(), &args, None, on_event).await;
-    let _ = fs::remove_dir_all(&staging);
+    let result = helper::run_privileged(&bash.to_string_lossy(), &args, None, helper::SETUP_TIMEOUT, on_event).await;
+    drop(staging);
     result
 }
 
@@ -164,30 +263,54 @@ pub async fn run_uninstall(on_event: impl FnMut(HelperEvent) + Send) -> Result<H
     if !script.exists() {
         return Err("Nothing to remove: the system components were installed by a package. Use your package manager.".into());
     }
-    let bash = paths::which("bash").unwrap_or_else(|| PathBuf::from("/bin/bash"));
+    let bash = bash_path()?;
     let args = vec![script.to_string_lossy().to_string(), "uninstall-all".to_string()];
-    helper::run_privileged(&bash.to_string_lossy(), &args, None, on_event).await
+    helper::run_privileged(&bash.to_string_lossy(), &args, None, helper::SETUP_TIMEOUT, on_event).await
+}
+
+/// Quotes one argument of a desktop file `Exec` key: the argument is put in
+/// double quotes with `"`, `` ` ``, `$` and `\` escaped, backslashes are then
+/// escaped again for the string value, and `%` is written as `%%`.
+pub fn desktop_exec_arg(arg: &str) -> Result<String, String> {
+    if arg.chars().any(char::is_control) {
+        return Err("The application path contains control characters.".into());
+    }
+    let mut inner = String::new();
+    for c in arg.chars() {
+        match c {
+            '"' | '`' | '$' | '\\' => {
+                inner.push('\\');
+                inner.push(c);
+            }
+            '%' => inner.push_str("%%"),
+            _ => inner.push(c),
+        }
+    }
+    Ok(format!("\"{}\"", inner.replace('\\', "\\\\")))
+}
+
+pub fn autostart_exists() -> bool {
+    fs::symlink_metadata(paths::autostart_file()).is_ok()
 }
 
 /// Writes or removes ~/.config/autostart/cyberghost-vpn-gui.desktop.
 pub fn set_autostart(enabled: bool) -> Result<(), String> {
     let file = paths::autostart_file();
     if !enabled {
-        let _ = fs::remove_file(&file);
-        return Ok(());
+        return match fs::remove_file(&file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(format!("Cannot remove {}: {e}", file.display())),
+            _ => Ok(()),
+        };
     }
     let exec = std::env::var("APPIMAGE")
         .ok()
         .or_else(|| std::env::current_exe().ok().map(|p| p.to_string_lossy().to_string()))
         .ok_or("cannot determine the application path")?;
-    let quoted = format!("\"{}\"", exec.replace('\\', "\\\\").replace('"', "\\\""));
+    let quoted = desktop_exec_arg(&exec)?;
     let content = format!(
         "[Desktop Entry]\nType=Application\nName=CyberGhost VPN\nComment=Start CyberGhost VPN at login\nExec={quoted} --autostart\nIcon=cyberghost-vpn-gui\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-KDE-autostart-after=panel\n"
     );
-    if let Some(dir) = file.parent() {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    fs::write(&file, content).map_err(|e| e.to_string())
+    paths::write_private(&file, content.as_bytes()).map_err(|e| format!("Cannot write {}: {e}", file.display()))
 }
 
 fn tail(text: &str, lines: usize) -> String {
@@ -196,29 +319,43 @@ fn tail(text: &str, lines: usize) -> String {
     all[start..].join("\n")
 }
 
-/// The last OpenVPN log written by the CLI (readable by the user).
-pub fn openvpn_log() -> String {
+/// The log of the running CyberGhost OpenVPN, else the newest one written by the CLI.
+fn log_file() -> Option<PathBuf> {
+    if let Some(log) = tunnel::cyberghost_openvpn().and_then(|p| p.log).filter(|p| p.is_file()) {
+        return Some(log);
+    }
     let dir = PathBuf::from("/var/log/cyberghost").join(paths::user_name());
-    let newest = fs::read_dir(&dir).ok().and_then(|rd| {
+    fs::read_dir(&dir).ok().and_then(|rd| {
         rd.flatten()
             .filter(|e| e.file_name().to_string_lossy().ends_with(".log"))
             .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
-    });
-    match newest {
-        Some(e) => fs::read_to_string(e.path()).map(|t| tail(&t, 200)).unwrap_or_default(),
-        None => String::new(),
-    }
+            .map(|e| e.path())
+    })
 }
 
-/// Server name from the last OpenVPN log ("remote = 'paris-s466-i03.cg-dialup.net'").
-pub fn openvpn_log_server() -> Option<String> {
-    let log = openvpn_log();
+/// Blocking: the last 200 lines of the OpenVPN log.
+pub fn openvpn_log() -> String {
+    log_file()
+        .and_then(|p| tunnel::read_tail(&p, tunnel::LOG_WINDOW))
+        .map(|t| tail(&t, 200))
+        .unwrap_or_default()
+}
+
+/// Server name in an OpenVPN log ("remote = 'paris-s466-i03.cg-dialup.net'").
+fn parse_log_server(log: &str) -> Option<String> {
     log.lines().find_map(|l| {
         let idx = l.find("remote = '")?;
         let rest = &l[idx + 10..];
         let host = rest.split('\'').next()?;
-        Some(host.split('.').next().unwrap_or(host).to_string())
+        Some(host.split('.').next().unwrap_or(host).to_string()).filter(|h| !h.is_empty())
     })
+}
+
+pub fn openvpn_log_server() -> Option<String> {
+    let path = log_file()?;
+    tunnel::read_head(&path, tunnel::LOG_WINDOW)
+        .and_then(|t| parse_log_server(&t))
+        .or_else(|| parse_log_server(&tunnel::read_tail(&path, tunnel::LOG_WINDOW)?))
 }
 
 #[cfg(test)]
@@ -230,5 +367,49 @@ mod tests {
         assert!(version_gt("1.6.1", "1.6.0"));
         assert!(version_gt("1.10.0", "1.9.9"));
         assert!(!version_gt("1.6.0", "1.6.0"));
+        assert_eq!(version_cmp("1.1", "1.1.0"), Ordering::Equal);
+        assert_eq!(version_cmp("1.1.0.0", "1.1"), Ordering::Equal);
+        assert!(version_gt("1.1.0", "1.1.0-rc1"));
+        assert!(version_gt("1.1.0-rc10", "1.1.0-rc9"));
+        assert!(version_gt("1.1.0-rc1", "1.0.9"));
+        assert!(!version_gt("1.1.0-rc1", "1.1.0"));
+        assert!(version_gt("v2", "1.9"));
+    }
+
+    #[test]
+    fn quotes_desktop_exec_arguments() {
+        assert_eq!(desktop_exec_arg("/opt/CyberGhost VPN.AppImage").unwrap(), "\"/opt/CyberGhost VPN.AppImage\"");
+        assert_eq!(desktop_exec_arg(r#"/a"b"#).unwrap(), r#""/a\\"b""#);
+        assert_eq!(desktop_exec_arg(r"/a\b").unwrap(), r#""/a\\\\b""#);
+        assert_eq!(desktop_exec_arg("/a$b`c").unwrap(), r#""/a\\$b\\`c""#);
+        assert_eq!(desktop_exec_arg("/100%/x").unwrap(), "\"/100%%/x\"");
+        assert!(desktop_exec_arg("/a\nb").is_err());
+    }
+
+    #[test]
+    fn finds_log_server() {
+        let log = "Options:\n  remote = 'paris-s466-i03.cg-dialup.net'\n";
+        assert_eq!(parse_log_server(log).as_deref(), Some("paris-s466-i03"));
+        assert_eq!(parse_log_server("nothing"), None);
+    }
+
+    #[test]
+    fn staging_is_private_and_removed() {
+        let staging = make_staging().unwrap();
+        let path = staging.0.clone();
+        let meta = fs::symlink_metadata(&path).unwrap();
+        assert_eq!(meta.mode() & 0o777, 0o700);
+        let src = path.join("src");
+        fs::create_dir_all(src.join("system")).unwrap();
+        fs::write(src.join("system/system-setup.sh"), "echo").unwrap();
+        let dst = path.join("dst");
+        fs::create_dir(&dst).unwrap();
+        copy_dir(&src, &dst).unwrap();
+        assert!(dst.join("system/system-setup.sh").is_file());
+        std::os::unix::fs::symlink("/etc/hostname", src.join("link")).unwrap();
+        fs::create_dir(path.join("dst2")).unwrap();
+        assert!(copy_dir(&src, &path.join("dst2")).unwrap_err().to_string().contains("symbolic link"));
+        drop(staging);
+        assert!(!path.exists());
     }
 }

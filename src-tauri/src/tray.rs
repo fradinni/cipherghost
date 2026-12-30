@@ -2,16 +2,42 @@
 
 use crate::models::Phase;
 use crate::vpn::{self, AppState};
+use std::sync::atomic::Ordering;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
+/// Position of "Unblock internet" (after status, separator, show, toggle).
+const UNBLOCK_POSITION: usize = 4;
+
+/// Only used on the main thread.
 pub struct TrayHandles {
-    pub tray: TrayIcon<Wry>,
-    pub status: MenuItem<Wry>,
-    pub toggle: MenuItem<Wry>,
-    pub last_key: String,
+    tray: TrayIcon<Wry>,
+    menu: Menu<Wry>,
+    status: MenuItem<Wry>,
+    toggle: MenuItem<Wry>,
+    unblock: MenuItem<Wry>,
+    applied: Option<View>,
+}
+
+#[derive(Clone, PartialEq)]
+struct View {
+    phase: Phase,
+    blocked: bool,
+    status_text: String,
+    toggle_text: String,
+    toggle_enabled: bool,
+}
+
+impl View {
+    fn key(&self) -> String {
+        format!("{:?}|{}|{}|{}|{}", self.phase, self.blocked, self.status_text, self.toggle_text, self.toggle_enabled)
+    }
+
+    fn show_unblock(&self) -> bool {
+        self.blocked && self.phase == Phase::Disconnected
+    }
 }
 
 fn icon_for(phase: Phase, blocked: bool) -> Option<Image<'static>> {
@@ -42,10 +68,27 @@ pub fn toggle_main_window(app: &AppHandle) {
     }
 }
 
+fn run_action(app: &AppHandle, action: &'static str) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let phase = app.state::<AppState>().status.lock().unwrap().phase;
+        let result = match (action, phase) {
+            ("unblock", _) => vpn::unblock(app.clone()).await,
+            (_, Phase::Disconnected) => vpn::connect(app.clone(), None).await,
+            (_, Phase::Connected | Phase::Connecting) => vpn::disconnect(app.clone()).await,
+            (_, Phase::Disconnecting) => return,
+        };
+        if let Err(e) = result {
+            vpn::notify(&app, "CyberGhost VPN", &e);
+        }
+    });
+}
+
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "Not connected", false, None::<&str>)?;
     let show = MenuItem::with_id(app, "show", "Show CyberGhost VPN", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "Connect to Best location", true, None::<&str>)?;
+    let unblock = MenuItem::with_id(app, "unblock", "Unblock internet", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit CyberGhost VPN", true, None::<&str>)?;
     let menu = Menu::with_items(
@@ -62,7 +105,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     )?;
 
     let mut builder = TrayIconBuilder::with_id("main")
-        .tooltip("CyberGhost VPN - Not connected")
+        .tooltip("CyberGhost VPN")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -71,20 +114,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 show_main_window(app);
                 let _ = app.emit("open-settings", ());
             }
-            "toggle" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let phase = app.state::<AppState>().status.lock().unwrap().phase;
-                    let result = match phase {
-                        Phase::Disconnected => vpn::connect(app.clone(), None).await,
-                        Phase::Connected | Phase::Connecting => vpn::disconnect(app.clone()).await,
-                        Phase::Disconnecting => return,
-                    };
-                    if let Err(e) = result {
-                        vpn::notify(&app, "CyberGhost VPN", &e);
-                    }
-                });
-            }
+            "toggle" => run_action(app, "toggle"),
+            "unblock" => run_action(app, "unblock"),
             "quit" => crate::request_quit(app),
             _ => {}
         })
@@ -99,14 +130,14 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let tray = builder.build(app)?;
 
     let state = app.state::<AppState>();
-    *state.tray.lock().unwrap() = Some(TrayHandles { tray, status, toggle, last_key: String::new() });
+    *state.tray.lock().unwrap() = Some(TrayHandles { tray, menu, status, toggle, unblock, applied: None });
+    state.tray_available.store(true, Ordering::SeqCst);
     refresh(app);
     Ok(())
 }
 
-pub fn refresh(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let (phase, blocked, label, selected) = {
+fn current_view(state: &AppState) -> View {
+    let (phase, blocked, label) = {
         let st = state.status.lock().unwrap();
         let label = st
             .target
@@ -114,16 +145,16 @@ pub fn refresh(app: &AppHandle) {
             .map(|t| t.label())
             .or_else(|| st.server.clone())
             .unwrap_or_else(|| "VPN server".into());
-        let selected = state
-            .settings
-            .lock()
-            .unwrap()
-            .selected_target
-            .as_ref()
-            .map(|t| t.label())
-            .unwrap_or_else(|| "Best location".into());
-        (st.phase, st.blocked, label, selected)
+        (st.phase, st.blocked, label)
     };
+    let selected = state
+        .settings
+        .lock()
+        .unwrap()
+        .selected_target
+        .as_ref()
+        .map(|t| t.label())
+        .unwrap_or_else(|| "Best location".into());
 
     let (status_text, toggle_text, toggle_enabled) = match phase {
         Phase::Connected => (format!("Connected to {label}"), "Disconnect".to_string(), true),
@@ -136,20 +167,51 @@ pub fn refresh(app: &AppHandle) {
         ),
         Phase::Disconnected => ("Not connected".to_string(), format!("Connect to {selected}"), true),
     };
+    View { phase, blocked, status_text, toggle_text, toggle_enabled }
+}
 
-    let key = format!("{phase:?}|{blocked}|{status_text}|{toggle_text}");
-    let mut guard = state.tray.lock().unwrap();
-    let Some(handles) = guard.as_mut() else { return };
-    if handles.last_key == key {
+/// Updates the tray from any thread. Tray and menu calls block on the main
+/// thread, so the work is queued there (it runs inline on the main thread).
+pub fn refresh(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if !state.tray_available.load(Ordering::SeqCst) {
         return;
     }
-    let icon_changed = !handles.last_key.starts_with(&format!("{phase:?}|{blocked}|"));
-    handles.last_key = key;
-    let _ = handles.status.set_text(&status_text);
-    let _ = handles.toggle.set_text(&toggle_text);
-    let _ = handles.toggle.set_enabled(toggle_enabled);
-    let _ = handles.tray.set_tooltip(Some(format!("CyberGhost VPN - {status_text}")));
+    let key = current_view(&state).key();
+    {
+        let mut queued = state.tray_key.lock().unwrap();
+        if *queued == key {
+            return;
+        }
+        *queued = key;
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || refresh_on_main(&handle));
+}
+
+fn refresh_on_main(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let view = current_view(&state);
+    let (tray, menu, status, toggle, unblock, previous) = {
+        let mut guard = state.tray.lock().unwrap();
+        let Some(h) = guard.as_mut() else { return };
+        if h.applied.as_ref() == Some(&view) {
+            return;
+        }
+        let previous = h.applied.replace(view.clone());
+        (h.tray.clone(), h.menu.clone(), h.status.clone(), h.toggle.clone(), h.unblock.clone(), previous)
+    };
+    let _ = status.set_text(&view.status_text);
+    let _ = toggle.set_text(&view.toggle_text);
+    let _ = toggle.set_enabled(view.toggle_enabled);
+    let icon_changed = previous.as_ref().is_none_or(|p| p.phase != view.phase || p.blocked != view.blocked);
     if icon_changed {
-        let _ = handles.tray.set_icon(icon_for(phase, blocked));
+        let _ = tray.set_icon(icon_for(view.phase, view.blocked));
+    }
+    let was_shown = previous.as_ref().is_some_and(View::show_unblock);
+    if view.show_unblock() && !was_shown {
+        let _ = menu.insert(&unblock, UNBLOCK_POSITION);
+    } else if !view.show_unblock() && was_shown {
+        let _ = menu.remove(&unblock);
     }
 }
