@@ -1627,6 +1627,39 @@ kbd {
   gap: 8px;
   margin-top: 18px;
 }
+.modal-body p {
+  margin: 0 0 10px;
+}
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.check-row input {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+.check-row span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.check-row strong {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.check-row small {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
 .toast-region {
   position: fixed;
   left: 50%;

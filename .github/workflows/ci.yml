@@ -36,7 +36,7 @@ jobs:
         run: bash scripts/bump-version.sh --check
 
       - name: Shell scripts
-        run: shellcheck -S warning scripts/*.sh system/*.sh packaging/common/*.sh packaging/installer/install.sh
+        run: shellcheck -S warning scripts/*.sh system/*.sh packaging/common/*.sh packaging/installer/install.sh tests/uninstall/*.sh
 
       - name: Frontend (type check and build)
         run: |

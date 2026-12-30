@@ -151,30 +151,56 @@ EOF
 }
 
 uninstall() {
+	local script="" s
 	say "Removing CipherGhost"
-	if package_installed; then
-		case "$family" in
-			debian) apt-get remove -y $APP ;;
-			rhel) dnf remove -y $APP ;;
-			suse) zypper --non-interactive remove $APP ;;
-			arch) pacman -R --noconfirm $APP ;;
-		esac || die "the $APP package could not be removed"
-	fi
-	if [ -d "$OPT" ]; then
-		if [ -f /usr/libexec/$APP/system-setup.sh ]; then
-			run_setup /usr/libexec/$APP/system-setup.sh uninstall-all ||
-				die "the system components could not be removed (see the messages above)"
+	for s in /usr/libexec/$APP/system-setup.sh /usr/lib/$APP/system/system-setup.sh; do
+		if [ -f "$s" ]; then
+			script=$s
+			break
 		fi
-		rm -rf "$OPT"
-		[ -L /usr/local/bin/$APP ] && rm -f /usr/local/bin/$APP
-		# the desktop entry and icons of the AppImage installation, unless a
-		# package (installed again since) owns them now
-		if ! package_installed; then
-			rm -f /usr/share/applications/$APP.desktop "$ICONS"/*/apps/$APP.png "$ICONS"/scalable/apps/$APP.svg
-			refresh_caches
+	done
+	if [ -n "$script" ]; then
+		run_setup "$script" uninstall || die "the application could not be removed (see the messages above)"
+		refresh_caches
+	else
+		# Fallback for an incomplete installation without system-setup.sh.
+		if package_installed; then
+			case "$family" in
+				debian) apt-get remove -y $APP ;;
+				rhel) dnf remove -y $APP ;;
+				suse) zypper --non-interactive remove $APP ;;
+				arch) pacman -R --noconfirm $APP ;;
+			esac || die "the $APP package could not be removed"
 		fi
+		if [ -d "$OPT" ]; then
+			rm -rf "$OPT"
+			[ -L /usr/local/bin/$APP ] && rm -f /usr/local/bin/$APP
+			# the desktop entry and icons of the AppImage installation, unless a
+			# package (installed again since) owns them now
+			if ! package_installed; then
+				rm -f /usr/share/applications/$APP.desktop "$ICONS"/*/apps/$APP.png "$ICONS"/scalable/apps/$APP.svg
+				refresh_caches
+			fi
+		fi
+		if [ -f /usr/local/cyberghost/.installed-by-cipherghost ]; then
+			stop_fallback_cli
+		fi
+		rm -f /usr/share/polkit-1/actions/io.github.fradinni.cipherghost.policy
+		if ! package_installed && [ -f /usr/libexec/$APP/.installed-by-appimage ]; then
+			rm -rf /usr/libexec/$APP
+		fi
+		rm -rf /run/$APP /var/log/cyberghost /var/lib/cipherghost
 	fi
 	say "Done. Your VPN login (~/.cyberghost) was kept."
+}
+
+stop_fallback_cli() {
+	if command -v nft >/dev/null 2>&1; then
+		nft delete table inet cipherghost_killswitch >/dev/null 2>&1 || true
+		nft delete table inet cipherghost_v6guard >/dev/null 2>&1 || true
+	fi
+	rm -f /usr/bin/cyberghostvpn
+	rm -rf /usr/local/cyberghost
 }
 
 if [ "$mode" = uninstall ]; then

@@ -209,12 +209,12 @@ fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Runs the bundled system-setup.sh as root.
+/// Copies the bundled payload into a private temporary directory and returns
+/// the path of its system-setup.sh.
 ///
 /// The AppImage is a FUSE mount that root cannot read, so the payload is first
 /// copied to a private temporary directory (root can read it despite 0700).
-pub async fn run_setup(on_event: impl FnMut(HelperEvent) + Send) -> Result<HelperOutcome, String> {
-    let bash = bash_path()?;
+async fn stage_setup_script() -> Result<(Staging, PathBuf), String> {
     let staging = make_staging()?;
     if let Some(payload) = paths::payload_dir() {
         let dst = staging.0.clone();
@@ -238,11 +238,17 @@ pub async fn run_setup(on_event: impl FnMut(HelperEvent) + Send) -> Result<Helpe
     } else {
         return Err("The installation files are missing from this build.".into());
     }
-
     let script = staging.0.join("system/system-setup.sh");
     if !fs::symlink_metadata(&script).is_ok_and(|m| m.file_type().is_file()) {
         return Err("The setup script is missing from the installation files.".into());
     }
+    Ok((staging, script))
+}
+
+/// Runs the bundled system-setup.sh as root.
+pub async fn run_setup(on_event: impl FnMut(HelperEvent) + Send) -> Result<HelperOutcome, String> {
+    let bash = bash_path()?;
+    let (staging, script) = stage_setup_script().await?;
     // Distribution packages own the helper and the policy: only install the
     // dependencies and the CLI then. The AppImage installs everything.
     let packaged = !paths::is_appimage() && helper::helper_available() && Path::new(paths::POLICY_PATH).exists();
@@ -257,15 +263,88 @@ pub async fn run_setup(on_event: impl FnMut(HelperEvent) + Send) -> Result<Helpe
     result
 }
 
-/// Removes the components installed by the AppImage setup.
-pub async fn run_uninstall(on_event: impl FnMut(HelperEvent) + Send) -> Result<HelperOutcome, String> {
-    let script = Path::new(paths::SETUP_SCRIPT);
-    if !script.exists() {
-        return Err("Nothing to remove: the system components were installed by a package. Use your package manager.".into());
+fn is_regular_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
+}
+
+/// True when the uninstaller has system files to remove: components installed
+/// by the AppImage setup, the package itself, logs or runtime state.
+fn system_cleanup_needed() -> bool {
+    let marker = Path::new(paths::CLI_DIR).join(".installed-by-cipherghost");
+    [
+        paths::HELPER_PATH,
+        paths::POLICY_PATH,
+        paths::LIB_SETUP_SCRIPT,
+        "/usr/libexec/cipherghost/system-setup.sh",
+        "/var/lib/cipherghost/installed-files",
+        "/opt/cipherghost",
+        "/var/log/cyberghost",
+        "/run/cipherghost",
+    ]
+    .iter()
+    .any(|p| fs::symlink_metadata(p).is_ok())
+        || is_regular_file(&marker)
+}
+
+/// The bundled or installed system-setup.sh, kept alive by the staging guard
+/// when it had to be extracted from the current build. An AppImage always
+/// prefers its own bundled script, so an updated AppImage can uninstall
+/// components installed by an older version.
+async fn uninstall_setup_script() -> Result<(Option<Staging>, PathBuf), String> {
+    if paths::is_appimage() {
+        if let Ok((staging, script)) = stage_setup_script().await {
+            return Ok((Some(staging), script));
+        }
     }
-    let bash = bash_path()?;
-    let args = vec![script.to_string_lossy().to_string(), "uninstall-all".to_string()];
-    helper::run_privileged(&bash.to_string_lossy(), &args, None, helper::SETUP_TIMEOUT, on_event).await
+    for p in [paths::LIB_SETUP_SCRIPT, paths::SETUP_SCRIPT] {
+        let path = PathBuf::from(p);
+        if is_regular_file(&path) {
+            return Ok((None, path));
+        }
+    }
+    if !paths::is_appimage() {
+        let (staging, script) = stage_setup_script().await?;
+        return Ok((Some(staging), script));
+    }
+    Err("The uninstallation files are missing from this build.".into())
+}
+
+/// Removes the application: the distributed package through its package
+/// manager, or the AppImage components, and optionally the user's settings,
+/// login and the AppImage file itself.
+pub async fn run_uninstall(
+    on_event: impl FnMut(HelperEvent) + Send,
+    remove_data: bool,
+) -> Result<HelperOutcome, String> {
+    let mut outcome = if system_cleanup_needed() {
+        let bash = bash_path()?;
+        let (staging, script) = uninstall_setup_script().await?;
+        let args = vec![script.to_string_lossy().into_owned(), "uninstall".to_string()];
+        let result = helper::run_privileged(&bash.to_string_lossy(), &args, None, helper::SETUP_TIMEOUT, on_event).await?;
+        drop(staging);
+        result
+    } else {
+        HelperOutcome { ok: true, log: vec!["No system components to remove.".into()], ..HelperOutcome::default() }
+    };
+
+    if outcome.ok {
+        let mut errors = Vec::new();
+        if remove_data {
+            if let Err(e) = crate::uninstall::cleanup_user_data() {
+                errors.push(e);
+            }
+        }
+        if paths::is_appimage() {
+            if let Err(e) = crate::uninstall::remove_appimage() {
+                errors.push(e);
+            }
+        }
+        if !errors.is_empty() {
+            outcome.ok = false;
+            outcome.message = Some(errors.join(" "));
+        }
+    }
+    Ok(outcome)
 }
 
 /// Quotes one argument of a desktop file `Exec` key: the argument is put in

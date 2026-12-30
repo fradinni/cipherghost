@@ -7,6 +7,14 @@ a new release, or lists the commits since the last release when it is empty.
 
 ## [Unreleased]
 
+- Uninstall CipherGhost from **Settings → About**: removes the package through the
+  distribution's package manager or, for the AppImage, the system components, menu
+  integration and AppImage file itself. An optional checkbox removes settings and the VPN
+  login too. An uninstall manifest tracks files installed outside packages, and logs,
+  runtime state and leftover AppImage files are cleaned on every uninstall path.
+- Uninstaller tests (`scripts/test-uninstall.sh`) run install/uninstall cycles in
+  disposable podman/docker containers and fail on any leftover file.
+
 ## [1.0.0] - 2026-12-30
 
 First release of CipherGhost, a desktop app for the CyberGhost VPN service that bundles

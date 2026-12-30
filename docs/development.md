@@ -29,6 +29,15 @@ bash scripts/build.sh --native  # or with the host toolchain
 The packages, the AppImage, the universal installer, `SHA256SUMS` and `BUILDINFO` land in
 `release/`. `BUILDINFO` records the GUI commit and the bundled CLI version and checksums.
 
+### Uninstaller tests
+
+After building, `scripts/test-uninstall.sh` checks the uninstaller in disposable containers
+(one each for the `.deb`, `.rpm`, Arch package and AppImage, using podman or docker). It
+installs the artifact, removes it through the package manager, the universal installer and
+the shared uninstaller, then compares filesystem snapshots to fail on any file or directory
+left behind. The host filesystem is not modified: the repository and `release/` are mounted
+read-only. Run selected cases with `scripts/test-uninstall.sh deb rpm` for example.
+
 The container build targets glibc 2.35, so the binaries run on Ubuntu 22.04 and newer and
 on every current Fedora, Debian, Arch or openSUSE release.
 

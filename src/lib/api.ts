@@ -22,7 +22,8 @@ export const api = {
   bootstrap: () => invoke<Bootstrap>("bootstrap"),
   environment: () => invoke<Environment>("get_environment"),
   runSystemSetup: () => invoke<OperationResult>("run_system_setup"),
-  runSystemUninstall: () => invoke<OperationResult>("run_system_uninstall"),
+  runSystemUninstall: (removeData: boolean) =>
+    invoke<OperationResult>("run_system_uninstall", { removeData }),
   login: (username: string, password: string) => invoke<AccountInfo>("login", { username, password }),
   logout: () => invoke<AccountInfo>("logout"),
   countries: (serverType: ServerType) => invoke<Country[]>("list_countries", { serverType }),

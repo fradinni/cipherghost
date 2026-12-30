@@ -28,9 +28,14 @@ official CLI installation is kept.
 
 The AppImage runs a one-time "System setup" screen instead: **Install components** asks
 for the administrator password once and installs the same pieces (including the
-distribution packages, via apt, dnf, pacman or zypper). **Settings → About → Remove system
-components** undoes it. `system/system-setup.sh` does this work for both the AppImage
-and the packages.
+distribution packages, via apt, dnf, pacman or zypper). **Settings → About → Uninstall
+CipherGhost** removes everything: for a package it delegates to the package manager, for
+the AppImage it removes the helper, policy, CLI, menu integration and the AppImage file.
+An uninstall manifest in `/var/lib/cipherghost` records the files installed outside
+packages, so only what CipherGhost created is removed (package-owned files and an existing
+official CLI installation are kept). The same cleanup runs in the package scripts, the
+universal installer and the GUI. `system/system-setup.sh` does this work for both the
+AppImage and the packages.
 
 ## Overview
 

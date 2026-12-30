@@ -8,6 +8,7 @@ mod settings;
 mod system;
 mod tray;
 mod tunnel;
+mod uninstall;
 mod vpn;
 mod wifi;
 
@@ -108,8 +109,8 @@ async fn run_system_setup(app: AppHandle) -> Result<OperationResult, String> {
 }
 
 #[tauri::command]
-async fn run_system_uninstall(app: AppHandle) -> Result<OperationResult, String> {
-    let outcome = system::run_uninstall(progress_emitter(&app, "setup-progress")).await?;
+async fn run_system_uninstall(app: AppHandle, remove_data: bool) -> Result<OperationResult, String> {
+    let outcome = system::run_uninstall(progress_emitter(&app, "setup-progress"), remove_data).await?;
     Ok(OperationResult { ok: outcome.ok, message: outcome.message, log: outcome.log })
 }
 

@@ -421,19 +421,30 @@ function Help() {
   const [removeAsk, setRemoveAsk] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [removeData, setRemoveData] = useState(false);
 
   useEffect(() => {
     refreshEnv();
   }, [refreshEnv]);
 
+  const closeRemove = () => {
+    setRemoveAsk(false);
+    setRemoveError(null);
+  };
+
   const remove = async () => {
     setRemoving(true);
     setRemoveError(null);
+    let removed = false;
     try {
-      const r = await api.runSystemUninstall();
+      const r = await api.runSystemUninstall(removeData);
       if (r.ok) {
+        removed = true;
         setRemoveAsk(false);
-        setToast("System components removed.");
+        setToast(removeData ? "CipherGhost has been removed." : "CipherGhost has been removed. Your settings and VPN login were kept.");
+        window.setTimeout(() => {
+          void api.quit(false).catch(() => undefined);
+        }, 1500);
       } else {
         setRemoveError(r.message ?? "Removal failed.");
       }
@@ -441,7 +452,7 @@ function Help() {
       setRemoveError(errorText(e));
     } finally {
       setRemoving(false);
-      refreshEnv();
+      if (!removed) refreshEnv();
     }
   };
 
@@ -499,11 +510,9 @@ function Help() {
         <button className="btn outline" onClick={() => setSetupOpen(true)} disabled={!env?.payloadAvailable}>
           <Icon.Refresh size={16} /> {env?.needsSetup || env?.cliUpdateAvailable ? "Install components" : "Repair installation"}
         </button>
-        {env?.isAppimage && env.helperInstalled && (
-          <button className="btn outline" disabled={removing} onClick={() => setRemoveAsk(true)}>
-            Remove system components
-          </button>
-        )}
+        <button className="btn danger" disabled={removing} onClick={() => setRemoveAsk(true)}>
+          Uninstall CipherGhost
+        </button>
       </div>
       {setupOpen && (
         <Modal
@@ -520,36 +529,44 @@ function Help() {
       )}
       {removeAsk && (
         <Modal
-          title="Remove system components?"
-          onClose={
-            removing
-              ? undefined
-              : () => {
-                  setRemoveAsk(false);
-                  setRemoveError(null);
-                }
-          }
+          title="Uninstall CipherGhost?"
+          onClose={removing ? undefined : closeRemove}
           actions={
             <>
-              <button
-                className="btn outline"
-                disabled={removing}
-                onClick={() => {
-                  setRemoveAsk(false);
-                  setRemoveError(null);
-                }}
-              >
+              <button className="btn outline" disabled={removing} onClick={closeRemove}>
                 Cancel
               </button>
               <button className="btn danger" disabled={removing} onClick={remove}>
-                {removing && <Spinner size={14} />} Remove
+                {removing && <Spinner size={14} />} {removing ? "Removing" : "Uninstall"}
               </button>
             </>
           }
         >
-          This removes the privileged helper, the polkit policy and the VPN engine installed by this app. The VPN will be
-          disconnected and the kill switch turned off. You need your administrator password. Distribution packages such as OpenVPN stay
-          installed.
+          {env?.isAppimage ? (
+            <p>
+              This removes the privileged helper, the polkit policy, the VPN engine installed by this app and the AppImage file itself.
+              The VPN will be disconnected and the kill switch turned off. Distribution packages such as OpenVPN stay installed.
+            </p>
+          ) : (
+            <p>
+              This removes the CipherGhost package with your distribution&apos;s package manager, along with the VPN engine and system
+              components it installed. The VPN will be disconnected and the kill switch turned off. Distribution packages such as
+              OpenVPN stay installed.
+            </p>
+          )}
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={removeData}
+              disabled={removing}
+              onChange={(e) => setRemoveData(e.target.checked)}
+            />
+            <span>
+              <strong>Also remove my settings and VPN login</strong>
+              <small>Deletes ~/.cyberghost, ~/.config/cipherghost, the autostart entry and the app cache and data.</small>
+            </span>
+          </label>
+          <p>You need your administrator password. CipherGhost closes after removal.</p>
           {removeError && <Banner kind="error">{removeError}</Banner>}
         </Modal>
       )}
