@@ -9,11 +9,10 @@ export interface Store {
   env: Environment | null;
   account: AccountInfo | null;
   settings: Settings | null;
-  status: VpnStatus | null;
   user: string;
-  log: string[];
   toast: string | null;
   setToast: (t: string | null) => void;
+  getLog: () => string[];
   reload: () => Promise<void>;
   refreshEnv: () => Promise<Environment | null>;
   setAccount: (a: AccountInfo) => void;
@@ -23,18 +22,27 @@ export interface Store {
   toggleConnection: () => Promise<void>;
   select: (target: ConnectTarget | null) => Promise<void>;
   selectAndConnect: (target: ConnectTarget) => Promise<void>;
-  isFavorite: (target: ConnectTarget) => boolean;
   toggleFavorite: (target: ConnectTarget) => Promise<void>;
   unblock: () => Promise<void>;
 }
 
+// The status changes every second while connected: it has its own context so
+// components that only need settings or actions do not re-render on each tick.
 const Ctx = createContext<Store | null>(null);
+const StatusCtx = createContext<VpnStatus | null>(null);
 
 export function useStore(): Store {
   const s = useContext(Ctx);
   if (!s) throw new Error("store missing");
   return s;
 }
+
+export function useStatus(): VpnStatus | null {
+  return useContext(StatusCtx);
+}
+
+/** Repeated connect/disconnect requests closer than this are ignored (double clicks). */
+const REPEAT_GUARD_MS = 400;
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
@@ -44,18 +52,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [status, setStatus] = useState<VpnStatus | null>(null);
   const [user, setUser] = useState("");
-  const [log, setLog] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const settingsRef = useRef<Settings | null>(null);
   settingsRef.current = settings;
+  const statusRef = useRef<VpnStatus | null>(null);
+  const logRef = useRef<string[]>([]);
+  const pending = useRef<{ patch: Partial<Settings> }[]>([]);
+  const inflight = useRef({ connect: 0, disconnect: 0, last: 0 });
+
+  const applyStatus = useCallback((s: VpnStatus | null | undefined) => {
+    if (!s) return;
+    const current = statusRef.current;
+    if (current && (s.seq ?? 0) < (current.seq ?? 0)) return;
+    statusRef.current = s;
+    setStatus(s);
+  }, []);
+
+  // Settings from the backend, with the optimistic patches still in flight on top.
+  const applySettings = useCallback((s: Settings) => {
+    setSettings(pending.current.reduce<Settings>((acc, p) => ({ ...acc, ...p.patch }), s));
+  }, []);
 
   const reload = useCallback(async () => {
     try {
       const b = await api.bootstrap();
       setEnv(b.environment);
       setAccount(b.account);
-      setSettings(b.settings);
-      setStatus(b.status);
+      applySettings(b.settings);
+      applyStatus(b.status);
       setUser(b.user);
       setBootError(null);
     } catch (e) {
@@ -63,18 +87,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       setReady(true);
     }
-  }, []);
+  }, [applySettings, applyStatus]);
 
   useEffect(() => {
     reload();
     const subs = [
-      on<VpnStatus>("vpn-status", (s) => setStatus(s)),
-      on<string>("vpn-log", (line) => setLog((l) => [...l.slice(-300), line])),
+      on<VpnStatus>("vpn-status", applyStatus),
+      on<Settings>("settings-changed", applySettings),
+      on<string>("vpn-log", (line) => {
+        logRef.current = [...logRef.current.slice(-300), line];
+      }),
     ];
     return () => {
       subs.forEach((p) => p.then((u) => u()));
     };
-  }, [reload]);
+  }, [reload, applyStatus, applySettings]);
+
+  const getLog = useCallback(() => logRef.current, []);
 
   const refreshEnv = useCallback(async () => {
     try {
@@ -86,37 +115,80 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const updateSettings = useCallback(async (patch: Partial<Settings>) => {
-    const current = settingsRef.current;
-    if (current) setSettings({ ...current, ...patch });
-    try {
-      setSettings(await api.updateSettings(patch));
-    } catch (e) {
-      setToast(errorText(e));
-    }
-  }, []);
+  const updateSettings = useCallback(
+    async (patch: Partial<Settings>) => {
+      const before = settingsRef.current;
+      const entry = { patch };
+      pending.current.push(entry);
+      setSettings((s) => (s ? { ...s, ...patch } : s));
+      const done = () => {
+        pending.current = pending.current.filter((p) => p !== entry);
+      };
+      try {
+        const saved = await api.updateSettings(patch);
+        done();
+        applySettings(saved);
+      } catch (e) {
+        done();
+        setToast(errorText(e));
+        try {
+          applySettings(await api.settings());
+        } catch {
+          if (before) {
+            const restore = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof Settings]]));
+            setSettings((s) => (s ? { ...s, ...restore } : s));
+          }
+        }
+      }
+    },
+    [applySettings],
+  );
 
-  const connect = useCallback(async (target?: ConnectTarget | null) => {
-    try {
-      setStatus(await api.connect(target));
-    } catch (e) {
-      setToast(errorText(e));
-    }
-  }, []);
+  const guard = () => {
+    const now = Date.now();
+    if (now - inflight.current.last < REPEAT_GUARD_MS) return false;
+    inflight.current.last = now;
+    return true;
+  };
+
+  const connect = useCallback(
+    async (target?: ConnectTarget | null) => {
+      if (!guard()) return;
+      inflight.current.connect++;
+      try {
+        applyStatus(await api.connect(target));
+      } catch (e) {
+        setToast(errorText(e));
+      } finally {
+        inflight.current.connect--;
+      }
+    },
+    [applyStatus],
+  );
 
   const disconnect = useCallback(async () => {
+    if (!guard()) return;
+    inflight.current.disconnect++;
     try {
-      setStatus(await api.disconnect());
+      applyStatus(await api.disconnect());
     } catch (e) {
       setToast(errorText(e));
+    } finally {
+      inflight.current.disconnect--;
     }
-  }, []);
+  }, [applyStatus]);
 
   const toggleConnection = useCallback(async () => {
-    const phase = status?.phase ?? "disconnected";
-    if (phase === "disconnected") await connect(settingsRef.current?.selectedTarget ?? null);
-    else if (phase === "connected" || phase === "connecting") await disconnect();
-  }, [status?.phase, connect, disconnect]);
+    const phase = statusRef.current?.phase ?? "disconnected";
+    if (inflight.current.disconnect > 0) return;
+    if (phase === "disconnected") {
+      // A connect from this window that the backend has not reported yet.
+      if (inflight.current.connect > 0) return;
+      await connect(settingsRef.current?.selectedTarget ?? null);
+    } else if (phase === "connected" || phase === "connecting") {
+      await disconnect();
+    }
+  }, [connect, disconnect]);
 
   const select = useCallback(
     async (target: ConnectTarget | null) => {
@@ -133,11 +205,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [select, connect],
   );
 
-  const isFavorite = useCallback(
-    (target: ConnectTarget) => !!settings?.favorites.some((f) => sameTarget(f, target)),
-    [settings?.favorites],
-  );
-
   const toggleFavorite = useCallback(
     async (target: ConnectTarget) => {
       const favs = settingsRef.current?.favorites ?? [];
@@ -149,11 +216,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const unblock = useCallback(async () => {
     try {
-      setStatus(await api.unblock());
+      applyStatus(await api.unblock());
     } catch (e) {
       setToast(errorText(e));
     }
-  }, []);
+  }, [applyStatus]);
 
   const value = useMemo<Store>(
     () => ({
@@ -162,11 +229,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       env,
       account,
       settings,
-      status,
       user,
-      log,
       toast,
       setToast,
+      getLog,
       reload,
       refreshEnv,
       setAccount,
@@ -176,12 +242,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       toggleConnection,
       select,
       selectAndConnect,
-      isFavorite,
       toggleFavorite,
       unblock,
     }),
-    [ready, bootError, env, account, settings, status, user, log, toast, reload, refreshEnv, updateSettings, connect, disconnect, toggleConnection, select, selectAndConnect, isFavorite, toggleFavorite, unblock],
+    [ready, bootError, env, account, settings, user, toast, getLog, reload, refreshEnv, updateSettings, connect, disconnect, toggleConnection, select, selectAndConnect, toggleFavorite, unblock],
   );
 
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      <StatusCtx.Provider value={status}>{children}</StatusCtx.Provider>
+    </Ctx.Provider>
+  );
 }

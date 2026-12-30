@@ -16,5 +16,7 @@ export default defineConfig({
   build: {
     target: "es2022",
     chunkSizeWarningLimit: 2000,
+    // Flags are loaded on demand as separate files instead of being inlined into the bundle.
+    assetsInlineLimit: (file) => (file.includes("/flag-icons/") ? false : undefined),
   },
 });

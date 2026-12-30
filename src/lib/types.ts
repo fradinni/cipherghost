@@ -22,6 +22,8 @@ export interface GeoInfo {
 }
 
 export interface VpnStatus {
+  /** Incremented by the backend on every change; older statuses are ignored. */
+  seq: number;
   phase: Phase;
   protocol?: string | null;
   iface?: string | null;

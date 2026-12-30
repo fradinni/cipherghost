@@ -20,7 +20,6 @@ import type {
 export const api = {
   bootstrap: () => invoke<Bootstrap>("bootstrap"),
   environment: () => invoke<Environment>("get_environment"),
-  account: () => invoke<AccountInfo>("get_account"),
   runSystemSetup: () => invoke<OperationResult>("run_system_setup"),
   runSystemUninstall: () => invoke<OperationResult>("run_system_uninstall"),
   login: (username: string, password: string) => invoke<AccountInfo>("login", { username, password }),
@@ -35,14 +34,11 @@ export const api = {
   connect: (target?: ConnectTarget | null) => invoke<VpnStatus>("connect", { target: target ?? null }),
   disconnect: () => invoke<VpnStatus>("disconnect"),
   unblock: () => invoke<VpnStatus>("unblock_killswitch"),
-  status: () => invoke<VpnStatus>("get_status"),
-  refreshIp: () => invoke<VpnStatus>("refresh_ip"),
   settings: () => invoke<Settings>("get_settings"),
   updateSettings: (patch: Partial<Settings>) => invoke<Settings>("update_settings", { patch }),
   setWindowMode: (expanded: boolean) => invoke<void>("set_window_mode", { expanded }),
   logs: () => invoke<{ openvpn: string }>("get_logs"),
   quit: (disconnect: boolean) => invoke<void>("quit_app", { disconnect }),
-  hideWindow: () => invoke<void>("hide_window"),
   open: (url: string) => openUrl(url).catch(() => undefined),
 };
 

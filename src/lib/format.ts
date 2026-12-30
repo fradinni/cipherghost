@@ -44,8 +44,7 @@ function haversine(a: [number, number], b: [number, number]): number {
 export function homePoint(geo?: GeoInfo | null): [number, number] | null {
   if (!geo) return null;
   if (geo.lat != null && geo.lon != null) return [geo.lat, geo.lon];
-  if (geo.country && COORDS[geo.country.toUpperCase()]) return COORDS[geo.country.toUpperCase()];
-  return null;
+  return (geo.country && COORDS[geo.country.toUpperCase()]) || null;
 }
 
 export function distanceTo(code: string | null | undefined, home: [number, number] | null): number | null {
@@ -104,5 +103,5 @@ const TIPS = [
 ];
 
 export function randomTip(): string {
-  return TIPS[Math.floor(Math.random() * TIPS.length)];
+  return TIPS[Math.floor(Math.random() * TIPS.length)] ?? TIPS[0]!;
 }

@@ -178,21 +178,10 @@ export const Icon = {
       <path d="M5 12.5l4.5 4.5L19 7.5" />
     </Svg>
   ),
-  Lock: (p: IconProps) => (
-    <Svg {...p}>
-      <rect x="4.5" y="10.5" width="15" height="10" rx="2" />
-      <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
-    </Svg>
-  ),
   Unlock: (p: IconProps) => (
     <Svg {...p}>
       <rect x="4.5" y="10.5" width="15" height="10" rx="2" />
       <path d="M8 10.5V7.5a4 4 0 0 1 7.6-1.7" />
-    </Svg>
-  ),
-  Wifi: (p: IconProps) => (
-    <Svg {...p}>
-      <path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 15.8a5 5 0 0 1 6.8 0M12 19.5v.01" />
     </Svg>
   ),
   Help: (p: IconProps) => (
@@ -211,19 +200,6 @@ export const Icon = {
       <path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l-4-4 4-4M6 12h10" />
     </Svg>
   ),
-  Server: (p: IconProps) => (
-    <Svg {...p}>
-      <rect x="4" y="4" width="16" height="7" rx="1.5" />
-      <rect x="4" y="13" width="16" height="7" rx="1.5" />
-      <path d="M8 7.5h.01M8 16.5h.01" />
-    </Svg>
-  ),
-  Users: (p: IconProps) => (
-    <Svg {...p}>
-      <circle cx="9" cy="8" r="3.5" />
-      <path d="M2.5 20c.8-3.4 3.3-5.3 6.5-5.3s5.7 1.9 6.5 5.3M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.9c1.8.7 3 2.4 3.5 5.1" />
-    </Svg>
-  ),
   Terminal: (p: IconProps) => (
     <Svg {...p}>
       <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -234,16 +210,6 @@ export const Icon = {
     <Svg {...p}>
       <rect x="8" y="8" width="12" height="12" rx="2" />
       <path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" />
-    </Svg>
-  ),
-  Home: (p: IconProps) => (
-    <Svg {...p}>
-      <path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z" />
-    </Svg>
-  ),
-  Menu: (p: IconProps) => (
-    <Svg {...p}>
-      <path d="M4 7h16M4 12h16M4 17h16" />
     </Svg>
   ),
 };

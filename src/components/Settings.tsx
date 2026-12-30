@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, errorText, LINKS } from "../lib/api";
 import { useStore } from "../lib/store";
 import type { Settings } from "../lib/types";
-import { Banner, Modal, Spinner, Toggle } from "./Common";
+import { Banner, FieldLabel, Modal, Spinner, Toggle } from "./Common";
 import { Icon } from "./Icons";
 import { SetupRunner } from "./Setup";
 
@@ -17,14 +17,29 @@ const SECTIONS: { id: SettingsSection; label: string; icon: keyof typeof Icon }[
   { id: "help", label: "Help & About", icon: "Help" },
 ];
 
+/** A setting with its title and description; the control inside is labelled by them. */
 function Row({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
+  const id = useId();
+  const hasDescription = !!description;
+  const field = useMemo(
+    () => ({ labelledBy: `${id}-title`, describedBy: hasDescription ? `${id}-desc` : undefined }),
+    [id, hasDescription],
+  );
   return (
     <div className="setting-row">
       <div className="setting-text">
-        <span className="setting-title">{title}</span>
-        {description && <span className="setting-desc">{description}</span>}
+        <span className="setting-title" id={field.labelledBy}>
+          {title}
+        </span>
+        {description && (
+          <span className="setting-desc" id={field.describedBy}>
+            {description}
+          </span>
+        )}
       </div>
-      <div className="setting-control">{children}</div>
+      <div className="setting-control">
+        <FieldLabel.Provider value={field}>{children}</FieldLabel.Provider>
+      </div>
     </div>
   );
 }
@@ -40,13 +55,47 @@ function Segmented<T extends string>({
   onChange: (v: T) => void;
   disabled?: boolean;
 }) {
+  const field = useContext(FieldLabel);
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const index = options.findIndex((o) => o.value === value);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    const n = options.length;
+    const from = Math.max(index, 0);
+    const next =
+      e.key === "ArrowRight" || e.key === "ArrowDown"
+        ? (from + 1) % n
+        : e.key === "ArrowLeft" || e.key === "ArrowUp"
+          ? (from - 1 + n) % n
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? n - 1
+              : -1;
+    const option = options[next];
+    if (!option || disabled) return;
+    e.preventDefault();
+    buttons.current[next]?.focus();
+    if (option.value !== value) onChange(option.value);
+  };
+
   return (
-    <div className={`segmented ${disabled ? "disabled" : ""}`} role="radiogroup">
-      {options.map((o) => (
+    <div
+      className={`segmented ${disabled ? "disabled" : ""}`}
+      role="radiogroup"
+      aria-labelledby={field.labelledBy}
+      aria-describedby={field.describedBy}
+      onKeyDown={onKeyDown}
+    >
+      {options.map((o, i) => (
         <button
           key={o.value}
+          ref={(el) => {
+            buttons.current[i] = el;
+          }}
           role="radio"
           aria-checked={value === o.value}
+          tabIndex={(index < 0 ? i === 0 : i === index) ? 0 : -1}
           className={value === o.value ? "active" : ""}
           onClick={() => !disabled && onChange(o.value)}
           disabled={disabled}
@@ -54,6 +103,72 @@ function Segmented<T extends string>({
           {o.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+function Select<T extends string>({
+  value,
+  options,
+  onChange,
+  disabled,
+}: {
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+  disabled?: boolean;
+}) {
+  const field = useContext(FieldLabel);
+  return (
+    <select
+      className="select"
+      value={value}
+      onChange={(e) => onChange(e.target.value as T)}
+      disabled={disabled}
+      aria-labelledby={field.labelledBy}
+      aria-describedby={field.describedBy}
+    >
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** Whole seconds, committed on blur or Enter so the field can be cleared while typing. */
+function SecondsInput({ value, onChange, disabled, max }: { value: number; onChange: (v: number) => void; disabled?: boolean; max: number }) {
+  const field = useContext(FieldLabel);
+  const unitId = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft == null) return;
+    const n = Math.trunc(Number(draft.trim() || "0"));
+    const v = Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : value;
+    setDraft(null);
+    if (v !== value) onChange(v);
+  };
+  return (
+    <div className="number-input">
+      <input
+        type="number"
+        inputMode="numeric"
+        min={0}
+        max={max}
+        step={1}
+        value={draft ?? String(value)}
+        disabled={disabled}
+        aria-labelledby={`${field.labelledBy ?? ""} ${unitId}`}
+        aria-describedby={field.describedBy}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          else if (e.key === "Escape") setDraft(null);
+        }}
+      />
+      <span id={unitId}>seconds</span>
     </div>
   );
 }
@@ -189,29 +304,19 @@ function Rules({ s, set }: { s: Settings; set: (p: Partial<Settings>) => void })
         <Toggle checked={s.autoConnect} onChange={(v) => set({ autoConnect: v })} />
       </Row>
       <Row title="Connect to">
-        <select
-          className="select"
+        <Select
           value={s.autoConnectTarget}
-          onChange={(e) => set({ autoConnectTarget: e.target.value as Settings["autoConnectTarget"] })}
+          options={[
+            { value: "best", label: "Best location" },
+            { value: "last", label: "Last used location" },
+            { value: "selected", label: "Selected location" },
+          ]}
+          onChange={(v) => set({ autoConnectTarget: v })}
           disabled={!s.autoConnect}
-        >
-          <option value="best">Best location</option>
-          <option value="last">Last used location</option>
-          <option value="selected">Selected location</option>
-        </select>
+        />
       </Row>
       <Row title="Delay connect on launch" description="Wait before connecting, for example until your network is ready.">
-        <div className="number-input">
-          <input
-            type="number"
-            min={0}
-            max={120}
-            value={s.autoConnectDelay}
-            disabled={!s.autoConnect}
-            onChange={(e) => set({ autoConnectDelay: Math.max(0, Math.min(120, Number(e.target.value) || 0)) })}
-          />
-          <span>seconds</span>
-        </div>
+        <SecondsInput value={s.autoConnectDelay} max={120} disabled={!s.autoConnect} onChange={(v) => set({ autoConnectDelay: v })} />
       </Row>
       <Row title="Reconnect automatically" description="Try to restore the connection (up to 3 times) when it drops unexpectedly.">
         <Toggle checked={s.autoReconnect} onChange={(v) => set({ autoReconnect: v })} />
@@ -235,7 +340,24 @@ function Account() {
   const store = useStore();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const a = store.account;
+  const close = () => {
+    setConfirm(false);
+    setError(null);
+  };
+  const logout = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      store.setAccount(await api.logout());
+      setConfirm(false);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <>
       <h3 className="settings-group">My Account</h3>
@@ -256,27 +378,13 @@ function Account() {
       {confirm && (
         <Modal
           title="Log out?"
-          onClose={() => setConfirm(false)}
+          onClose={busy ? undefined : close}
           actions={
             <>
-              <button className="btn ghost" onClick={() => setConfirm(false)}>
+              <button className="btn ghost" onClick={close} disabled={busy}>
                 Cancel
               </button>
-              <button
-                className="btn danger"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    store.setAccount(await api.logout());
-                  } catch (e) {
-                    store.setToast(errorText(e));
-                  } finally {
-                    setBusy(false);
-                    setConfirm(false);
-                  }
-                }}
-              >
+              <button className="btn danger" disabled={busy} onClick={logout}>
                 {busy ? <Spinner size={14} /> : null} Log out
               </button>
             </>
@@ -284,31 +392,77 @@ function Account() {
         >
           The VPN will be disconnected and your password removed from this computer. The device stays registered so you can log in
           again later.
+          {error && <Banner kind="error">{error}</Banner>}
         </Modal>
       )}
     </>
   );
 }
 
-function Help() {
-  const store = useStore();
-  const env = store.env;
-  const [log, setLog] = useState<string | null>(null);
-  const [setupOpen, setSetupOpen] = useState(false);
-  const [removing, setRemoving] = useState(false);
-
-  useEffect(() => {
-    store.refreshEnv();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const Item = ({ ok, label, detail }: { ok: boolean; label: string; detail?: string | null }) => (
+function ComponentItem({ ok, label, detail }: { ok: boolean; label: string; detail?: string | null }) {
+  return (
     <li className={ok ? "ok" : "missing"}>
       {ok ? <Icon.Check size={16} /> : <Icon.Alert size={16} />}
       <span>{label}</span>
       {detail && <small>{detail}</small>}
+      <span className="sr-only">{ok ? "installed" : "missing"}</span>
     </li>
   );
+}
+
+function Help() {
+  const store = useStore();
+  const { env, setToast, refreshEnv } = store;
+  const [log, setLog] = useState<string | null>(null);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupRunning, setSetupRunning] = useState(false);
+  const [removeAsk, setRemoveAsk] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    refreshEnv();
+  }, [refreshEnv]);
+
+  const remove = async () => {
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      const r = await api.runSystemUninstall();
+      if (r.ok) {
+        setRemoveAsk(false);
+        setToast("System components removed.");
+      } else {
+        setRemoveError(r.message ?? "Removal failed.");
+      }
+    } catch (e) {
+      setRemoveError(errorText(e));
+    } finally {
+      setRemoving(false);
+      refreshEnv();
+    }
+  };
+
+  const showLogs = async () => {
+    try {
+      const l = await api.logs();
+      const session = store.getLog().join("\n");
+      setLog(`# Session log\n${session || "(empty)"}\n\n# Last OpenVPN log\n${l.openvpn || "(none)"}`);
+    } catch (e) {
+      setToast(errorText(e));
+    }
+  };
+
+  const copyLog = async () => {
+    if (log == null) return;
+    try {
+      if (!navigator.clipboard) throw new Error("The clipboard is not available.");
+      await navigator.clipboard.writeText(log);
+      setToast("Logs copied to the clipboard.");
+    } catch (e) {
+      setToast(errorText(e));
+    }
+  };
 
   return (
     <>
@@ -325,12 +479,16 @@ function Help() {
 
       <h3 className="settings-group">System components</h3>
       <ul className="components">
-        <Item ok={!!env?.cliInstalled} label="CyberGhost CLI engine" detail={env?.cliVersion} />
-        <Item ok={!!env?.helperInstalled && !!env?.policyInstalled && !env?.helperOutdated} label="Privileged helper & polkit policy" detail={env?.helperOutdated ? "update available" : null} />
-        <Item ok={!!env?.openvpn} label="OpenVPN" />
-        <Item ok={!!env?.wireguard} label="WireGuard tools" />
-        <Item ok={!!env?.nft} label="nftables (kill switch)" />
-        <Item ok={!!env?.pkexec} label="polkit (pkexec)" />
+        <ComponentItem ok={!!env?.cliInstalled} label="CyberGhost CLI engine" detail={env?.cliVersion} />
+        <ComponentItem
+          ok={!!env?.helperInstalled && !!env?.policyInstalled && !env?.helperOutdated}
+          label="Privileged helper & polkit policy"
+          detail={env?.helperOutdated ? "update available" : null}
+        />
+        <ComponentItem ok={!!env?.openvpn} label="OpenVPN" />
+        <ComponentItem ok={!!env?.wireguard} label="WireGuard tools" />
+        <ComponentItem ok={!!env?.nft} label="nftables (kill switch)" />
+        <ComponentItem ok={!!env?.pkexec} label="polkit (pkexec)" />
       </ul>
       {!env?.homeOk && (
         <Banner kind="warn">The CyberGhost CLI requires your home directory to be /home/{store.user}.</Banner>
@@ -340,29 +498,57 @@ function Help() {
           <Icon.Refresh size={16} /> {env?.needsSetup || env?.cliUpdateAvailable ? "Install components" : "Repair installation"}
         </button>
         {env?.isAppimage && env.helperInstalled && (
-          <button
-            className="btn ghost"
-            disabled={removing}
-            onClick={async () => {
-              setRemoving(true);
-              try {
-                const r = await api.runSystemUninstall();
-                store.setToast(r.ok ? "System components removed." : r.message ?? "Removal failed.");
-              } catch (e) {
-                store.setToast(errorText(e));
-              } finally {
-                setRemoving(false);
-                store.refreshEnv();
-              }
-            }}
-          >
+          <button className="btn ghost" disabled={removing} onClick={() => setRemoveAsk(true)}>
             Remove system components
           </button>
         )}
       </div>
       {setupOpen && (
-        <Modal title="System setup" onClose={() => setSetupOpen(false)} actions={<button className="btn ghost" onClick={() => setSetupOpen(false)}>Close</button>}>
-          <SetupRunner onDone={() => store.refreshEnv()} />
+        <Modal
+          title="System setup"
+          onClose={setupRunning ? undefined : () => setSetupOpen(false)}
+          actions={
+            <button className="btn ghost" onClick={() => setSetupOpen(false)} disabled={setupRunning}>
+              Close
+            </button>
+          }
+        >
+          <SetupRunner onRunningChange={setSetupRunning} />
+        </Modal>
+      )}
+      {removeAsk && (
+        <Modal
+          title="Remove system components?"
+          onClose={
+            removing
+              ? undefined
+              : () => {
+                  setRemoveAsk(false);
+                  setRemoveError(null);
+                }
+          }
+          actions={
+            <>
+              <button
+                className="btn ghost"
+                disabled={removing}
+                onClick={() => {
+                  setRemoveAsk(false);
+                  setRemoveError(null);
+                }}
+              >
+                Cancel
+              </button>
+              <button className="btn danger" disabled={removing} onClick={remove}>
+                {removing && <Spinner size={14} />} Remove
+              </button>
+            </>
+          }
+        >
+          This removes the privileged helper, the polkit policy and the CyberGhost CLI engine installed by this app. The VPN will be
+          disconnected and the kill switch turned off. You need your administrator password. Distribution packages such as OpenVPN stay
+          installed.
+          {removeError && <Banner kind="error">{removeError}</Banner>}
         </Modal>
       )}
 
@@ -371,21 +557,14 @@ function Help() {
         <button className="btn ghost" onClick={() => api.open(LINKS.support)}>
           <Icon.External size={16} /> Knowledge base
         </button>
-        <button
-          className="btn ghost"
-          onClick={async () => {
-            const l = await api.logs();
-            const session = store.log.join("\n");
-            setLog(`# Session log\n${session || "(empty)"}\n\n# Last OpenVPN log\n${l.openvpn || "(none)"}`);
-          }}
-        >
+        <button className="btn ghost" onClick={showLogs}>
           <Icon.Terminal size={16} /> Show logs
         </button>
       </div>
       {log != null && (
         <div className="log-view">
           <div className="log-tools">
-            <button className="btn small ghost" onClick={() => navigator.clipboard?.writeText(log)}>
+            <button className="btn small ghost" onClick={copyLog}>
               <Icon.Copy size={14} /> Copy
             </button>
             <button className="btn small ghost" onClick={() => setLog(null)}>
@@ -410,12 +589,19 @@ export function SettingsView({ section, onSection, wide }: { section: SettingsSe
   const set = (p: Partial<Settings>) => store.updateSettings(p);
   return (
     <section className={`settings ${wide ? "wide" : "narrow"}`}>
-      <nav className="settings-nav">
+      <nav className="settings-nav" aria-label="Settings sections">
         {wide && <h2>Settings</h2>}
         {SECTIONS.map((x) => {
           const I = Icon[x.icon] as (p: { size?: number }) => ReturnType<typeof Icon.Gear>;
           return (
-            <button key={x.id} className={section === x.id ? "active" : ""} onClick={() => onSection(x.id)} title={x.label}>
+            <button
+              key={x.id}
+              className={section === x.id ? "active" : ""}
+              onClick={() => onSection(x.id)}
+              title={x.label}
+              aria-label={wide ? undefined : x.label}
+              aria-current={section === x.id ? "page" : undefined}
+            >
               <I size={18} />
               <span>{x.label}</span>
             </button>

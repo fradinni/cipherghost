@@ -4,12 +4,15 @@ import { useStore } from "../lib/store";
 import { Banner, Spinner } from "./Common";
 import { Ghost, Icon } from "./Icons";
 
+type SetupResult = { kind: "success" | "warn" | "error"; text: string };
+
 /** Runs the privileged system setup and shows its live log. */
-export function SetupRunner({ onDone, autoStart }: { onDone: (ok: boolean) => void; autoStart?: boolean }) {
+export function SetupRunner({ onDone, onRunningChange }: { onDone?: (ready: boolean) => void; onRunningChange?: (running: boolean) => void }) {
+  const { refreshEnv } = useStore();
   const [running, setRunning] = useState(false);
   const [step, setStep] = useState<string | null>(null);
   const [lines, setLines] = useState<string[]>([]);
-  const [result, setResult] = useState<{ ok: boolean; message?: string | null } | null>(null);
+  const [result, setResult] = useState<SetupResult | null>(null);
   const logRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
@@ -28,44 +31,47 @@ export function SetupRunner({ onDone, autoStart }: { onDone: (ok: boolean) => vo
 
   const run = async () => {
     setRunning(true);
+    onRunningChange?.(true);
     setResult(null);
     setLines([]);
     setStep("Waiting for authorization");
+    let ok = false;
+    let message: string | null = null;
     try {
       const r = await api.runSystemSetup();
-      setResult(r);
-      onDone(r.ok);
+      ok = r.ok;
+      message = r.message ?? null;
     } catch (e) {
-      setResult({ ok: false, message: errorText(e) });
-      onDone(false);
-    } finally {
-      setRunning(false);
-      setStep(null);
+      message = errorText(e);
     }
+    // Only claim success when the components are really there now.
+    const env = await refreshEnv();
+    const ready = ok && !!env && !env.needsSetup;
+    if (ready) setResult({ kind: "success", text: "Setup completed successfully." });
+    else if (ok && env) {
+      const left = env.missing.length ? env.missing.join(", ") : env.helperOutdated ? "an up-to-date privileged helper" : "some components";
+      setResult({ kind: "warn", text: `The setup finished, but this is still missing: ${left}.` });
+    } else if (ok) setResult({ kind: "warn", text: "The setup finished, but the components could not be checked again." });
+    else setResult({ kind: "error", text: message ?? "The setup did not complete." });
+    setRunning(false);
+    setStep(null);
+    onRunningChange?.(false);
+    onDone?.(ready);
   };
-
-  useEffect(() => {
-    if (autoStart) run();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   return (
     <div className="setup-runner">
-      {!running && !result?.ok && (
+      {!running && result?.kind !== "success" && (
         <button className="btn primary wide" onClick={run}>
-          <Icon.Shield size={16} /> Install components
+          <Icon.Shield size={16} /> {result ? "Try again" : "Install components"}
         </button>
       )}
       {running && (
-        <div className="setup-step">
+        <div className="setup-step" role="status">
           <Spinner size={16} /> {step ?? "Working"}…
         </div>
       )}
-      {result && (
-        <Banner kind={result.ok ? "success" : "error"}>
-          {result.ok ? "Setup completed successfully." : result.message ?? "The setup did not complete."}
-        </Banner>
-      )}
+      {result && <Banner kind={result.kind}>{result.text}</Banner>}
       {lines.length > 0 && <pre className="setup-log" ref={logRef}>{lines.join("\n")}</pre>}
     </div>
   );
@@ -129,12 +135,7 @@ export function SetupScreen({ onContinue }: { onContinue: () => void }) {
           </Banner>
         )}
         {env.pkexec && env.payloadAvailable && (
-          <SetupRunner
-            onDone={async (ok) => {
-              const e = await store.refreshEnv();
-              if (ok && e && !e.needsSetup) setDone(true);
-            }}
-          />
+          <SetupRunner onDone={(ready) => ready && setDone(true)} />
         )}
         <div className="onboard-footer">
           {done ? (
@@ -152,7 +153,7 @@ export function SetupScreen({ onContinue }: { onContinue: () => void }) {
   );
 }
 
-export function LoginScreen() {
+export function LoginScreen({ onRunSetup }: { onRunSetup: () => void }) {
   useCompactWindow();
   const store = useStore();
   const [username, setUsername] = useState(store.account?.username ?? "");
@@ -187,7 +188,8 @@ export function LoginScreen() {
     }
   };
 
-  const helperMissing = !store.env?.helperInstalled;
+  const env = store.env;
+  const helperMissing = !env?.helperInstalled || !env.policyInstalled || env.helperOutdated;
 
   return (
     <div className="onboard login">
@@ -230,7 +232,20 @@ export function LoginScreen() {
           Oops, I forgot my password
         </button>
         {error && <Banner kind="error">{error}</Banner>}
-        {helperMissing && <Banner kind="warn">The system components are not installed yet. Run the setup from the previous screen first.</Banner>}
+        {helperMissing && (
+          <Banner
+            kind="warn"
+            actions={
+              <button type="button" className="btn small primary" onClick={onRunSetup}>
+                Run setup
+              </button>
+            }
+          >
+            {env?.helperOutdated && env.helperInstalled && env.policyInstalled
+              ? "The system components need an update before you can log in."
+              : "The system components are not installed yet. Run the one-time setup first."}
+          </Banner>
+        )}
         <button className="btn primary wide" type="submit" disabled={!username || !password || busy || helperMissing}>
           {busy ? (
             <>

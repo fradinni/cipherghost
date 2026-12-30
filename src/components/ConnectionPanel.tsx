@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useStore } from "../lib/store";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { on } from "../lib/api";
+import { useStatus, useStore } from "../lib/store";
 import {
   formatBytes,
   formatDuration,
@@ -12,6 +13,7 @@ import {
   targetTitle,
 } from "../lib/format";
 import type { ConnectTarget } from "../lib/types";
+import type { SettingsSection } from "./Settings";
 import { Banner, Flag, Spinner } from "./Common";
 import { Icon } from "./Icons";
 
@@ -44,59 +46,101 @@ function PowerRing({ phase, onClick, disabled }: { phase: string; onClick: () =>
   );
 }
 
+function PickerRow({ t, active, onPick }: { t: ConnectTarget; active: boolean; onPick: (t: ConnectTarget) => void }) {
+  const subtitle = targetSubtitle(t);
+  return (
+    <button role="menuitemradio" aria-checked={active} tabIndex={-1} className={`picker-row ${active ? "active" : ""}`} onClick={() => onPick(t)}>
+      <TargetBadge target={t} size={24} />
+      <span className="picker-text">
+        <span>{targetTitle(t)}</span>
+        {subtitle && <small>{subtitle}</small>}
+      </span>
+      {active && <Icon.Check size={16} className="picker-check" />}
+    </button>
+  );
+}
+
+const BEST: ConnectTarget = { kind: "best", serverType: "traffic" };
+
 function LocationPicker({
   current,
+  containerRef,
   onPick,
   onMore,
   onClose,
 }: {
   current?: ConnectTarget | null;
+  /** The pill and the menu: a mouse press outside of it closes the menu. */
+  containerRef: RefObject<HTMLDivElement | null>;
   onPick: (t: ConnectTarget) => void;
   onMore: () => void;
-  onClose: () => void;
+  onClose: (restoreFocus: boolean) => void;
 }) {
   const { settings } = useStore();
   const ref = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+      if (!containerRef.current?.contains(e.target as Node)) onClose(false);
     };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose(true);
+      }
+    };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [onClose]);
+  }, [containerRef, onClose]);
+
+  const items = () => Array.from(ref.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
+
+  useEffect(() => {
+    const all = items();
+    (all.find((i) => i.getAttribute("aria-checked") === "true") ?? all[0])?.focus();
+  }, []);
+
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    const all = items();
+    const i = all.indexOf(document.activeElement as HTMLElement);
+    const next =
+      e.key === "ArrowDown" ? (i + 1) % all.length : e.key === "ArrowUp" ? (i - 1 + all.length) % all.length : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    all[next]?.focus();
+  };
 
   const favorites = settings?.favorites ?? [];
   const recents = (settings?.recents ?? []).filter((r) => !favorites.some((f) => sameTarget(f, r))).slice(0, 4);
-  const best: ConnectTarget = { kind: "best", serverType: "traffic" };
-
-  const Row = ({ t }: { t: ConnectTarget }) => (
-    <button className={`picker-row ${sameTarget(t, current) ? "active" : ""}`} onClick={() => onPick(t)}>
-      <TargetBadge target={t} size={24} />
-      <span className="picker-text">
-        <span>{targetTitle(t)}</span>
-        {targetSubtitle(t) && <small>{targetSubtitle(t)}</small>}
-      </span>
-      {sameTarget(t, current) && <Icon.Check size={16} className="picker-check" />}
-    </button>
-  );
 
   return (
-    <div className="picker" ref={ref} role="menu">
-      <Row t={best} />
-      {favorites.length > 0 && <div className="picker-section">Favorites</div>}
-      {favorites.map((t) => (
-        <Row key={targetKey(t)} t={t} />
-      ))}
-      {recents.length > 0 && <div className="picker-section">Recent</div>}
-      {recents.map((t) => (
-        <Row key={targetKey(t)} t={t} />
-      ))}
-      <button className="picker-row more" onClick={onMore}>
+    <div className="picker" ref={ref} role="menu" aria-label="Choose a location" onKeyDown={onKeyDown}>
+      <PickerRow t={BEST} active={sameTarget(BEST, current)} onPick={onPick} />
+      {favorites.length > 0 && (
+        <div role="group" aria-label="Favorites">
+          <div className="picker-section" aria-hidden="true">
+            Favorites
+          </div>
+          {favorites.map((t) => (
+            <PickerRow key={targetKey(t)} t={t} active={sameTarget(t, current)} onPick={onPick} />
+          ))}
+        </div>
+      )}
+      {recents.length > 0 && (
+        <div role="group" aria-label="Recent">
+          <div className="picker-section" aria-hidden="true">
+            Recent
+          </div>
+          {recents.map((t) => (
+            <PickerRow key={targetKey(t)} t={t} active={sameTarget(t, current)} onPick={onPick} />
+          ))}
+        </div>
+      )}
+      <button role="menuitem" tabIndex={-1} className="picker-row more" onClick={onMore}>
         <Icon.Chevron dir="left" size={16} />
         <span>More servers…</span>
       </button>
@@ -113,14 +157,18 @@ export function ConnectionPanel({
   expanded: boolean;
   onToggleExpand: () => void;
   onOpenBrowser: () => void;
-  onOpenSettings: (section: string) => void;
+  onOpenSettings: (section: SettingsSection) => void;
 }) {
   const store = useStore();
-  const { status, settings } = store;
+  const status = useStatus();
+  const { settings } = store;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [dismissedError, setDismissedError] = useState<string | null>(null);
+  const [killSwitchBusy, setKillSwitchBusy] = useState<"reconnect" | "unblock" | null>(null);
   const [, setTick] = useState(0);
   const tip = useMemo(() => randomTip(), []);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLButtonElement>(null);
 
   const phase = status?.phase ?? "disconnected";
   useEffect(() => {
@@ -128,6 +176,24 @@ export function ConnectionPanel({
     const id = window.setInterval(() => setTick((t) => t + 1), 1000);
     return () => window.clearInterval(id);
   }, [phase]);
+
+  // A dismissed error stays hidden only until the next attempt or drop.
+  const [prevPhase, setPrevPhase] = useState(phase);
+  if (prevPhase !== phase) {
+    setPrevPhase(phase);
+    if (phase === "connecting") setDismissedError(null);
+  }
+  useEffect(() => {
+    const sub = on("connection-lost", () => setDismissedError(null));
+    return () => {
+      sub.then((u) => u());
+    };
+  }, []);
+
+  const closePicker = useCallback((restoreFocus: boolean) => {
+    setPickerOpen(false);
+    if (restoreFocus) pillRef.current?.focus();
+  }, []);
 
   const connected = phase === "connected";
   const busy = phase === "connecting" || phase === "disconnecting";
@@ -146,12 +212,25 @@ export function ConnectionPanel({
             : "Start a Connection";
 
   const pick = async (t: ConnectTarget) => {
-    setPickerOpen(false);
+    closePicker(true);
     if (connected) await store.selectAndConnect(t);
     else await store.select(t);
   };
 
-  const error = status?.lastError && status.lastError !== dismissedError && phase === "disconnected" ? status.lastError : null;
+  const killSwitchAction = async (which: "reconnect" | "unblock") => {
+    setKillSwitchBusy(which);
+    try {
+      if (which === "reconnect") await store.connect(status?.target ?? settings?.lastTarget ?? null);
+      else await store.unblock();
+    } finally {
+      setKillSwitchBusy(null);
+    }
+  };
+
+  const lastError = status?.lastError && status.lastError !== dismissedError ? status.lastError : null;
+  const error = phase === "disconnected" ? lastError : null;
+  // While connected the backend uses lastError for warnings (e.g. a kill switch in reduced mode).
+  const warning = phase === "connected" ? lastError : null;
   const duration = status?.connectedSince ? Date.now() - status.connectedSince : 0;
 
   return (
@@ -163,11 +242,11 @@ export function ConnectionPanel({
           kind="error"
           actions={
             <>
-              <button className="btn small primary" onClick={() => store.connect(settings?.lastTarget ?? null)}>
-                Reconnect
+              <button className="btn small primary" onClick={() => killSwitchAction("reconnect")} disabled={!!killSwitchBusy}>
+                {killSwitchBusy === "reconnect" && <Spinner size={12} />} Reconnect
               </button>
-              <button className="btn small ghost" onClick={store.unblock}>
-                Unblock connection
+              <button className="btn small ghost" onClick={() => killSwitchAction("unblock")} disabled={!!killSwitchBusy}>
+                {killSwitchBusy === "unblock" && <Spinner size={12} />} Unblock connection
               </button>
             </>
           }
@@ -180,10 +259,17 @@ export function ConnectionPanel({
           {error}
         </Banner>
       )}
+      {warning && (
+        <Banner kind="warn" onClose={() => setDismissedError(warning)}>
+          {warning}
+        </Banner>
+      )}
 
       <header className="cp-header">
         <h1>CyberGhost VPN</h1>
-        <p className={`cp-status ${phase} ${status?.blocked ? "blocked" : ""}`}>{subtitle}</p>
+        <p className={`cp-status ${phase} ${status?.blocked ? "blocked" : ""}`} aria-live="polite">
+          {subtitle}
+        </p>
       </header>
 
       <div className="cp-ring">
@@ -196,20 +282,27 @@ export function ConnectionPanel({
           )}
           {connected && status?.server && <span className="cp-server">{status.server}</span>}
         </div>
-          <button
-            className={`expand-toggle ${expanded ? "expanded" : ""}`}
-            onClick={onToggleExpand}
-            aria-label={expanded ? "Hide server list" : "Show server list"}
-            title={expanded ? "Hide server list" : "Show all servers"}
-          >
-            <Icon.Chevron dir={expanded ? "left" : "right"} size={18} />
-          </button>
+        <button
+          className={`expand-toggle ${expanded ? "expanded" : ""}`}
+          onClick={onToggleExpand}
+          aria-label={expanded ? "Hide server list" : "Show server list"}
+          title={expanded ? "Hide server list" : "Show all servers"}
+        >
+          <Icon.Chevron dir={expanded ? "left" : "right"} size={18} />
+        </button>
       </div>
 
       <div className="cp-location">
         <span className={`cp-label ${connected ? "connected" : ""}`}>{connected ? "Connected to:" : "Connect to:"}</span>
-        <div className="pill-wrap">
+        <div
+          className="pill-wrap"
+          ref={wrapRef}
+          onBlur={(e) => {
+            if (pickerOpen && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) closePicker(false);
+          }}
+        >
           <button
+            ref={pillRef}
             className="location-pill"
             onClick={() => setPickerOpen((o) => !o)}
             disabled={busy}
@@ -226,13 +319,14 @@ export function ConnectionPanel({
           </button>
           {pickerOpen && (
             <LocationPicker
-              current={settings?.selectedTarget ?? { kind: "best", serverType: "traffic" }}
+              current={settings?.selectedTarget ?? BEST}
+              containerRef={wrapRef}
               onPick={pick}
               onMore={() => {
                 setPickerOpen(false);
                 onOpenBrowser();
               }}
-              onClose={() => setPickerOpen(false)}
+              onClose={closePicker}
             />
           )}
         </div>
@@ -302,7 +396,6 @@ export function ConnectionPanel({
           )}
         </div>
       )}
-
     </section>
   );
 }
