@@ -257,8 +257,11 @@ the AppStream metainfo, `CHANGELOG.md` and the file names in this README.
 scripts/bump-version.sh patch          # or minor, major, or an explicit 1.2.3
 scripts/bump-version.sh minor --summary "One paragraph for the release notes."
 scripts/bump-version.sh --check        # every version field agrees (CI runs this)
-git push origin main                   # publishes the release
+git push origin main                   # publishes the release (built by GitHub Actions)
 ```
+
+To build and publish without GitHub Actions, see
+[Releasing from your machine](#releasing-from-your-machine).
 
 The new `CHANGELOG.md` entry is the "Unreleased" section when it has content, otherwise
 the commit subjects since the last release. The script commits the result as
@@ -281,6 +284,38 @@ GitHub Actions:
   → Run workflow, choose patch, minor or major): runs `scripts/bump-version.sh` on `main`,
   pushes the commit and runs the release.
 
+### Releasing from your machine
+
+`scripts/release-local.sh` does the same as the Bump version and Release workflows, but
+builds the packages and the AppImage on your machine, so the release uses no GitHub
+Actions minutes. It needs podman or docker (or `--native`), push access to `origin` and
+the GitHub CLI logged in (`gh auth login`).
+
+```bash
+scripts/release-local.sh patch                 # or minor, major, 1.2.3; npm run release -- patch
+scripts/release-local.sh minor --summary "One paragraph for the release notes."
+scripts/release-local.sh                       # build and publish the current version
+scripts/release-local.sh patch --no-publish    # bump, build and check only: nothing is pushed
+scripts/release-local.sh --skip-build          # publish the build already in release/
+```
+
+It runs from an up-to-date `main` with a clean working tree, then:
+
+1. bumps the version and commits `Release vX.Y.Z` (`scripts/bump-version.sh`);
+2. builds every package in the Ubuntu 22.04 container (`scripts/build.sh`; `--native` and
+   `--offline` are passed on);
+3. checks the artifacts, `SHA256SUMS` and that `BUILDINFO` names this commit, and writes
+   the release notes to `build/release-notes.md`;
+4. asks for confirmation (`--yes` skips it), pushes `main` and the `vX.Y.Z` tag in one
+   atomic push and creates the GitHub release with the same files and notes as the workflow.
+
+Because the tag arrives with the commit, the Release workflow started by that push sees
+that the version is already tagged and stops after its short check, without building. CI
+still runs on the push as usual. When a step fails after the bump, the release commit
+stays local: fix the problem and run `scripts/release-local.sh` again without a version
+to resume, or drop the commit with `git reset --hard HEAD~1`. If only the GitHub release
+creation failed, `scripts/release-local.sh --skip-build` retries it with the same build.
+
 ## Layout
 
 ```
@@ -290,7 +325,7 @@ helper/             Privileged helper (Rust, runs as root through pkexec)
 system/             polkit policy, system-setup.sh (used by the AppImage setup and the packages)
 packaging/          desktop entry, AppStream metainfo, maintainer scripts, container, installer
 scripts/            build, payload, icons, package scripts, installer generator, version bump,
-                    release notes, live connection test
+                    release notes, local release, live connection test
 .github/workflows/  CI checks, release, version bump
 ```
 

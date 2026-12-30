@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "icons": "bash scripts/make-icons.sh",
-    "dist": "bash scripts/build.sh"
+    "dist": "bash scripts/build.sh",
+    "release": "bash scripts/release-local.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

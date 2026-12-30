@@ -3,7 +3,9 @@ name: Release
 # Publishes a GitHub release when the version in package.json changes on main
 # and no release exists for it yet. Also started by the "Bump version"
 # workflow, or by hand (Actions > Release > Run workflow) to publish the
-# current version.
+# current version. scripts/release-local.sh does the same build and release
+# on a local machine; it pushes the tag with the commit, so this workflow
+# then finds the version released and builds nothing.
 on:
   push:
     branches: [main]
