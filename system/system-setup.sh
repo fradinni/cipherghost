@@ -561,6 +561,7 @@ remove_package() {
 			pacman -R --noconfirm cipherghost || return 1
 			;;
 		suse)
+			# openSUSE/zypper is not supported or tested yet; best effort only.
 			zypper --non-interactive remove cipherghost || return 1
 			;;
 		*)

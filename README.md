@@ -58,7 +58,7 @@
 ## 📦 Install
 
 You need a CyberGhost VPN subscription and a 64-bit (x86_64) Linux: Ubuntu 22.04 or
-newer, or any current Debian, Fedora, Arch or openSUSE release.
+newer, or any current Debian, Fedora or Arch release. openSUSE is not supported yet.
 
 **The easy way:** the universal installer picks the right package for your distribution.
 

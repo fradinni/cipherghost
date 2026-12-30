@@ -45,7 +45,8 @@ network inside. The images are pinned by digest (override with `TEST_UBUNTU_IMAG
 `scripts/test-uninstall.sh deb rpm` for example.
 
 The container build targets glibc 2.35, so the binaries run on Ubuntu 22.04 and newer and
-on every current Fedora, Debian, Arch or openSUSE release.
+on every current Fedora, Debian or Arch release. openSUSE/zypper is not supported or tested
+yet.
 
 ## The bundled CLI
 

@@ -293,6 +293,7 @@ else
 			dnf install -y "$f"
 			;;
 		suse)
+			# openSUSE/zypper is not supported or tested yet; best effort only.
 			f=$(pkg "${APP}-*.x86_64.rpm"); [ -n "$f" ] || die "rpm package missing"
 			say "Installing $(basename "$f") with zypper"
 			zypper --non-interactive install --allow-unsigned-rpm "$f"

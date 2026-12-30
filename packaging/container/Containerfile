@@ -1,6 +1,6 @@
 # Build environment for release artifacts.
 # Ubuntu 22.04 (glibc 2.35) keeps the binaries compatible with most current
-# distributions (Debian 12+, Ubuntu 22.04+, Fedora 36+, Arch, openSUSE...).
+# distributions (Debian 12+, Ubuntu 22.04+, Fedora 36+, Arch; openSUSE is not supported yet).
 # For bit-for-bit reproducible builds, pin the image by digest as well:
 #   FROM docker.io/library/ubuntu:22.04@sha256:<digest>
 # ('podman image inspect --format "{{.Digest}}" ubuntu:22.04' shows it).
